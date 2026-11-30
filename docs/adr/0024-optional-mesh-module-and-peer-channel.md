@@ -69,7 +69,6 @@ Logical compatibility was defined by the compiled application's behavior and req
 Matching by project name could group builds whose behavior or dependencies differed. Hashing
 the entire OS package would separate equivalent builds with different launchers or runtime images.
 Cross-platform placement was scoped to portable Java Flows with equivalent resources.
-[Original ADR and specification](https://github.com/NanoNative/nano_railix/commit/aba7c832cd0e7e40389c5991faf88b7b97e77f58)
 
 ## 2026-11-21 — Compatibility at join and admission
 
@@ -97,7 +96,7 @@ replicas to keep coordinating when a seed leaves.
 The certificate's URI Subject Alternative Name binds the mesh and stable replica identity
 independently of the network address. A process incarnation ID distinguishes a restart from two
 live processes claiming the same identity. The URI serves as a local identifier. The fixed-peer
-proof uses an empty hints list. [Compatibility and fixed-peer decision](https://github.com/NanoNative/nano_railix/commit/defc8dc238efa0ea37a155fb4c7abd778cf9c66e)
+proof uses an empty hints list.
 
 ## 2026-11-22 — Offline packaging and read-only observation
 
@@ -112,7 +111,6 @@ observation boundary. Creator can attach to that replica. Independent status adm
 busy mesh status read from consuming the slots reserved for identity or metric reads. A separate
 administration service would add another runtime dependency, and process supervision would couple
 placement to host management. Deployment retains responsibility for starting and supervising replicas.
-[Fixed-peer implementation](https://github.com/NanoNative/nano_railix/commit/2635773e9443fe31df920b83d9576b6d35126e20)
 
 ## 2026-11-23 — Direct ingress and optional proxy
 
@@ -131,7 +129,6 @@ The offload design still used one ingress deadline across dispatch, execution, a
 expiry or caller disconnect, ingress would request best-effort cancellation. A lost response
 could still leave execution uncertain. This preserved the original time budget while acknowledging
 that a cancellation request could reach the receiver after it had already committed an effect.
-[Ingress and original cancellation design](https://github.com/NanoNative/nano_railix/commit/9517af705c1de9def4ae6afc842c6a6b83472ffa)
 
 ## 2026-11-24 — Configured multi-peer membership
 
@@ -150,8 +147,6 @@ ID and used the connection ID to break same-direction ties. A preferred, authent
 could replace an existing one, with a readiness check to protect a ready connection. That rule
 resolved duplicate dials deterministically. The offload pilot exposed the risk of replacing a socket
 that still owned a reply.
-
-[Configured multi-peer decisions](https://github.com/NanoNative/nano_railix/commit/41d979e51e1b3a38ae51ba3746b8706e53b2d1aa)
 
 ### Eligibility, capacity, and retries
 
@@ -239,7 +234,6 @@ own the counters and the application snapshot sums them. Dedicated fields in Cor
 mesh metric names part of the shared runtime. Keeping only application-wide counters would lose
 which Flow was offloaded. The existing metric interface supports both scopes and lets the
 launcher bind the recorder once, outside dispatch.
-[Metrics follow-up](https://github.com/NanoNative/nano_railix/commit/4bfd1027b20058bd2222476f22d14d31e1019a40)
 
 ## 2026-11-27 — Observation boundaries
 

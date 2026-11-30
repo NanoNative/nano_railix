@@ -25,7 +25,7 @@ final class PeerProtocol {
     private static final Set<String> PEER_STATUSES = Set.of("starting", "ready", "draining");
     private static final Pattern UUID_TEXT = Pattern.compile("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}");
     private static final Pattern FLOW_ID = Pattern.compile("[a-z][a-z0-9-]{0,63}");
-    private static final BigDecimal MAX_FLOW_SLOTS = BigDecimal.valueOf(Integer.MAX_VALUE);
+    private static final BigDecimal MAX_INTEGER = BigDecimal.valueOf(Integer.MAX_VALUE);
     private static final int LIMIT = PeerFrames.MAX_CONTROL_BODY_BYTES;
 
     private PeerProtocol() {
@@ -80,7 +80,8 @@ final class PeerProtocol {
                 && "state".equals(text(fields.get("type")))
                 && PEER_STATUSES.contains(text(fields.get("status")))
                 && PeerEndpoint.isValid(fields.get("advertisedEndpoint"))
-                && validFlowSlots(fields.get("availableFlowSlots"))
+                && fields.get("availableFlowSlots") instanceof RailixValue.NumberValue slots
+                && isNonNegativeInt(slots)
                 && (fields.get("offloadFlow") instanceof RailixValue.NullValue
                         || FLOW_ID.matcher(text(fields.get("offloadFlow"))).matches())
                 && fields.get("peerHints") instanceof RailixValue.ArrayValue hints
@@ -123,10 +124,10 @@ final class PeerProtocol {
         return UUID_TEXT.matcher(text(value)).matches();
     }
 
-    private static boolean validFlowSlots(final RailixValue value) {
-        return value instanceof RailixValue.NumberValue slots
-                && slots.value().signum() >= 0
-                && slots.value().compareTo(MAX_FLOW_SLOTS) <= 0
-                && slots.value().stripTrailingZeros().scale() <= 0;
+    static boolean isNonNegativeInt(final RailixValue.NumberValue number) {
+        final BigDecimal decimal = number.value();
+        return decimal.signum() >= 0
+                && decimal.compareTo(MAX_INTEGER) <= 0
+                && decimal.stripTrailingZeros().scale() <= 0;
     }
 }

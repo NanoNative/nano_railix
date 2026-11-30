@@ -201,19 +201,20 @@ public final class PeerFlowCalls implements AutoCloseable {
         if (!build.equals(PeerProtocol.text(fields.get(FlowWire.LOGICAL_BUILD_ID)))) {
             return queueRefusal(id, "build-mismatch");
         }
+        if (incoming.contains(id)) {
+            return false;
+        }
         final long remaining = FlowWire.admissionNanos(fields.get(FlowWire.ADMISSION_NANOS));
-        final long outcome = FlowWire.integer(fields.get(FlowWire.TRIGGER_OUTCOME), 0, Integer.MAX_VALUE);
         final String trigger = PeerProtocol.text(fields.get(FlowWire.TRIGGER));
-        if (remaining < 0 || outcome < 0 || trigger.isBlank()
+        if (remaining < 0 || trigger.isBlank()
+                || !(fields.get(FlowWire.TRIGGER_OUTCOME) instanceof RailixValue.NumberValue outcome)
+                || !PeerProtocol.isNonNegativeInt(outcome)
                 || !(fields.get(FlowWire.INPUT) instanceof RailixValue.ObjectValue input)
                 || input.values().containsKey("runtime") || !FlowWire.fitsInvocationLimits(input)) {
             return false;
         }
         final long deadline = message.headerReceivedNanos() + remaining;
-        if (incoming.contains(id)) {
-            return false;
-        }
-        final FlowContinuation continuation = new FlowContinuation(trigger, (int) outcome, input);
+        final FlowContinuation continuation = new FlowContinuation(trigger, outcome.value().intValue(), input);
         return admitIncoming(id, continuation, deadline, message.bodyBytes());
     }
 

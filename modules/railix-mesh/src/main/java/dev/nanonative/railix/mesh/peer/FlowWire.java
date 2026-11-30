@@ -299,12 +299,14 @@ final class FlowWire {
                     || !(fields.get("path") instanceof RailixValue.StringValue path)) {
                 return Optional.empty();
             }
-            final long line = integer(fields.get("line"), 0, Integer.MAX_VALUE);
-            final long column = integer(fields.get("column"), 0, Integer.MAX_VALUE);
-            if (line < 0 || column < 0) {
+            if (!(fields.get("line") instanceof RailixValue.NumberValue line)
+                    || !PeerProtocol.isNonNegativeInt(line)
+                    || !(fields.get("column") instanceof RailixValue.NumberValue column)
+                    || !PeerProtocol.isNonNegativeInt(column)) {
                 return Optional.empty();
             }
-            diagnostics.add(new Diagnostic(code.value(), message.value(), path.value(), (int) line, (int) column));
+            diagnostics.add(new Diagnostic(code.value(), message.value(), path.value(),
+                    line.value().intValue(), column.value().intValue()));
         }
         return Optional.of(new RunResult.Rejected(diagnostics));
     }
@@ -321,19 +323,6 @@ final class FlowWire {
             return Optional.empty();
         }
         return Optional.of(new RunResult.Failed(new RunFailure(code.value(), message.value(), step.value(), path.value())));
-    }
-
-    static long integer(final RailixValue value, final long minimum, final long maximum) {
-        if (!(value instanceof RailixValue.NumberValue number)) {
-            return -1;
-        }
-        final java.math.BigDecimal decimal = number.value();
-        if (decimal.compareTo(java.math.BigDecimal.valueOf(minimum)) < 0
-                || decimal.compareTo(java.math.BigDecimal.valueOf(maximum)) > 0
-                || decimal.stripTrailingZeros().scale() > 0) {
-            return -1;
-        }
-        return decimal.longValue();
     }
 
     /** Charges only the part being added so branches stop before building an oversized result. */
