@@ -813,7 +813,8 @@ final class RailixMeshPackageIT {
         final ArrayList<String> command = new ArrayList<>(List.of(BIN.resolve("java").toString(), "-Duser.home=" + directory.resolve("home"),
                 "-jar", cli.toString(), "build", project.toString()));
         command.addAll(List.of(flags));
-        String output = run(command, directory, directory.resolve("build.log"));
+        final ProcessBuilder builder = RailixPackageIT.instrumentJava(new ProcessBuilder(command));
+        final String output = run(builder, directory, directory.resolve("build.log"));
         return Path.of(output.lines().toList().getLast());
     }
 
@@ -838,7 +839,7 @@ final class RailixMeshPackageIT {
     }
 
     private void replaceEntry(final Path artifact, final Path root, final String entry) throws Exception {
-        run(List.of(BIN.resolve("jar").toString(), "--update", "--file", artifact.toString(),
+        run(new ProcessBuilder(BIN.resolve("jar").toString(), "--update", "--file", artifact.toString(),
                 "-C", root.toString(), entry), directory, directory.resolve("jar-update.log"));
     }
 
@@ -873,7 +874,7 @@ final class RailixMeshPackageIT {
 
     private Path fifo(final String name) throws Exception {
         final Path fifo = directory.resolve(name);
-        run(List.of("mkfifo", fifo.toString()), directory, directory.resolve("mkfifo.log"));
+        run(new ProcessBuilder("mkfifo", fifo.toString()), directory, directory.resolve("mkfifo.log"));
         return fifo;
     }
 
@@ -927,14 +928,14 @@ final class RailixMeshPackageIT {
         final ArrayList<String> command = new ArrayList<>(List.of(BIN.resolve("keytool").toString(), "-storetype", "PKCS12",
                 "-keystore", store + ".p12", "-storepass:file", store + ".password"));
         command.addAll(List.of(arguments));
-        run(command, credentials, credentials.resolve("keytool.log"));
+        run(new ProcessBuilder(command), credentials, credentials.resolve("keytool.log"));
     }
 
-    private static String run(final List<String> command, final Path cwd, final Path log) throws Exception {
-        final Process process = new ProcessBuilder(command).directory(cwd.toFile())
+    private static String run(final ProcessBuilder builder, final Path pwd, final Path log) throws Exception {
+        final Process process = builder.directory(pwd.toFile())
                 .redirectErrorStream(true).redirectOutput(log.toFile()).start();
         try {
-            assertThat(process.waitFor(20, TimeUnit.SECONDS)).as(command.toString()).isTrue();
+            assertThat(process.waitFor(20, TimeUnit.SECONDS)).as(builder.command().toString()).isTrue();
             final String output = Files.readString(log).strip();
             assertThat(process.exitValue()).as(output).isZero();
             return output;
