@@ -101,14 +101,14 @@ class PeerTlsTest {
         final RailixValue.ObjectValue input = RailixValue.object(Map.of());
         final RunResult completed = new RunResult.Succeeded(input);
         final Path config = meshConfig(address.getPort(), "server", List.of(), 1, Optional.of("http"));
+        final PeerEndpoint advertised = new PeerEndpoint("127.0.0.1", 7401);
+        final byte[] state = PeerProtocol.state(advertised, 0, "ready", RailixValue.string("http"));
         try (ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor();
-             PeerSession receiver = PeerSession.open(MESH_ID, build, new PeerEndpoint("127.0.0.1", 7401),
-                     1, Optional.of("http"), store("client"), passwordFile("client"),
-                     store("trust"), passwordFile("trust"));
+             PeerSession receiver = PeerSession.open(MESH_ID, build, advertised, Optional.of("http"),
+                     store("client"), passwordFile("client"), store("trust"), passwordFile("trust"),
+                     () -> state, ignored -> Optional.of(new AdmittedFlow(() -> Optional.of(completed), () -> {})));
              MeshRuntime ingress = MeshRuntime.open(config.toString(), build, "http"::equals,
                      ignored -> Optional.empty()).orElseThrow()) {
-            receiver.updateState("ready", 0);
-            receiver.setFlowAdmission(ignored -> Optional.of(new AdmittedFlow(() -> Optional.of(completed), () -> {})));
             ingress.start();
             threads.submit(() -> receiver.dial(address, deadline(), ignored -> {}, () -> true,
                     ignored -> true, ignored -> {}));

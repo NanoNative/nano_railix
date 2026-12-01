@@ -12,6 +12,7 @@ final class PeerWriter implements AutoCloseable {
     private final Runnable abort;
     private final int capacity;
     private final ArrayDeque<PeerWrite> pending = new ArrayDeque<>();
+    private final Thread worker;
     private boolean closed;
 
     PeerWriter(final PeerChannel channel, final ScheduledExecutorService timers, final Runnable abort, final int capacity) {
@@ -19,7 +20,11 @@ final class PeerWriter implements AutoCloseable {
         this.timers = timers;
         this.abort = abort;
         this.capacity = capacity;
-        Thread.ofVirtual().name("railix-mesh-peer-writer").start(this::run);
+        worker = Thread.ofVirtual().name("railix-mesh-peer-writer").unstarted(this::run);
+    }
+
+    void start() {
+        worker.start();
     }
 
     synchronized boolean offer(final PeerWrite write) {

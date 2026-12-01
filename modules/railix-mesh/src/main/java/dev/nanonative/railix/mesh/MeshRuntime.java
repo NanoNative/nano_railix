@@ -61,23 +61,26 @@ public final class MeshRuntime implements AutoCloseable {
     private final Thread acceptor;
     private volatile boolean closed;
     private volatile RailixValue.ObjectValue status;
+    private volatile byte[] localStateBody;
     private RailixValue lastRejection = ABSENT;
     private final Function<FlowContinuation, Optional<RunResult>> runContinuation;
     private int available;
     private boolean draining;
     private long drainDeadline;
 
-    private MeshRuntime(final MeshConfig config, final PeerSession peerSession, final String build,
+    private MeshRuntime(final MeshConfig config, final String build,
                         final ServerSocket listener, final PeerAddressResolver resolver,
-                        final Function<FlowContinuation, Optional<RunResult>> runContinuation) {
+                        final Function<FlowContinuation, Optional<RunResult>> runContinuation)
+            throws IOException, GeneralSecurityException {
         this.config = config;
-        this.peerSession = peerSession;
         this.build = build;
         this.listener = listener;
         this.resolver = resolver;
         this.runContinuation = runContinuation;
         available = config.flowCapacity();
-        peerSession.setFlowAdmission(this::admitRemote);
+        peerSession = PeerSession.open(config.meshId(), build, config.advertised(), config.offloadFlow(),
+                config.identity().path(), config.identity().passwordFile(),
+                config.trust().path(), config.trust().passwordFile(), this::localState, this::admitRemote);
         acceptor = Thread.ofVirtual().name("railix-mesh-listener").unstarted(this::accept);
         publish("starting");
     }
@@ -116,19 +119,16 @@ public final class MeshRuntime implements AutoCloseable {
         if (config.offloadFlow().filter(knownTrigger.negate()).isPresent()) {
             throw new IOException(MeshErrors.INVALID_OFFLOAD_FLOW);
         }
-        final PeerSession peerSession = PeerSession.open(config.meshId(), logicalBuildId,
-                config.advertised(), config.flowCapacity(), config.offloadFlow(),
-                config.identity().path(), config.identity().passwordFile(),
-                config.trust().path(), config.trust().passwordFile());
         final PeerAddressResolver resolver = new PeerAddressResolver();
-        final InetSocketAddress listen = resolver.resolve(config.listen(), System.nanoTime() + LISTEN_LOOKUP_NANOS)
-                .getFirst();
         final ServerSocket listener = new ServerSocket();
         try {
+            final MeshRuntime runtime = new MeshRuntime(config, logicalBuildId, listener, resolver, runContinuation);
+            final InetSocketAddress listen = resolver.resolve(config.listen(), System.nanoTime() + LISTEN_LOOKUP_NANOS)
+                    .getFirst();
             listener.setReuseAddress(true);
             listener.bind(listen, 1);
-            return new MeshRuntime(config, peerSession, logicalBuildId, listener, resolver, runContinuation);
-        } catch (final IOException | RuntimeException failure) {
+            return runtime;
+        } catch (final IOException | GeneralSecurityException | InterruptedException | RuntimeException failure) {
             try {
                 listener.close();
             } catch (final IOException closing) {
@@ -227,14 +227,14 @@ public final class MeshRuntime implements AutoCloseable {
             return false;
         }
         available--;
-        peerSession.updateState("ready", available);
+        localStateBody = null;
         return true;
     }
 
     private synchronized void releaseFlow() {
         available++;
         if (!draining && !closed) {
-            peerSession.updateState("ready", available);
+            localStateBody = null;
         }
         if (draining) {
             notifyAll();
@@ -248,8 +248,30 @@ public final class MeshRuntime implements AutoCloseable {
         }
         draining = true;
         drainDeadline = System.nanoTime() + DRAIN_NANOS;
-        peerSession.updateState("draining", 0);
+        localStateBody = null;
         publish("draining");
+    }
+
+    private byte[] localState() {
+        final byte[] cached = localStateBody;
+        if (cached != null) {
+            return cached;
+        }
+        final boolean wasDraining;
+        final int slots;
+        synchronized (this) {
+            wasDraining = draining;
+            slots = wasDraining ? 0 : available;
+        }
+
+        final byte[] encoded = peerSession.encodeState(wasDraining ? "draining" : "ready", slots);
+        synchronized (this) {
+            // A Flow or drain can change the advertisement while we encode it.
+            if (draining == wasDraining && (wasDraining || available == slots)) {
+                localStateBody = encoded;
+            }
+        }
+        return encoded;
     }
 
     /** Releases the listener and interrupts peer I/O and bootstrap waits on application shutdown. */
@@ -422,7 +444,11 @@ public final class MeshRuntime implements AutoCloseable {
             if (attempt.peer != null) {
                 retained = retainedConnection(attempt.peer.replicaId());
             }
-            return (retained != null && awaitDisconnection(retained)) || attempt.heartbeatReceived;
+            if (retained == null) {
+                return attempt.heartbeatReceived;
+            }
+            final boolean retainedJoined = awaitDisconnection(retained);
+            return retainedJoined || attempt.heartbeatReceived;
         } finally {
             bootstrap.finish(target);
         }
@@ -432,12 +458,13 @@ public final class MeshRuntime implements AutoCloseable {
         return replica == null ? null : connectionFor(replica);
     }
 
+    /** Waits until the replica disconnects. Returns whether the retained connection joined and the mesh is still open. */
     private synchronized boolean awaitDisconnection(final ConnectionAttempt retained) throws InterruptedException {
         final UUID replica = retained.peer.replicaId();
         while (!closed && connectionFor(replica) != null) {
             wait();
         }
-        return !closed && !retained.joining;
+        return !closed && retained.hasJoined();
     }
 
     private ConnectionAttempt connectionFor(final UUID replica) {
@@ -472,7 +499,6 @@ public final class MeshRuntime implements AutoCloseable {
         private final Semaphore permit;
         private PeerConnection peer;
         private RailixValue.ObjectValue state;
-        private boolean joining = true;
         private boolean heartbeatReceived;
 
         private ConnectionAttempt(final Semaphore permit) {
@@ -482,6 +508,10 @@ public final class MeshRuntime implements AutoCloseable {
         private int advertisedSlots() {
             final RailixValue.NumberValue slots = (RailixValue.NumberValue) state.values().get("availableFlowSlots");
             return slots.value().intValue();
+        }
+
+        private boolean hasJoined() {
+            return state != null;
         }
 
         private void identify(final PeerConnection connection) {
@@ -516,11 +546,10 @@ public final class MeshRuntime implements AutoCloseable {
                 if (closed) {
                     return false;
                 }
-                if (joining) {
+                if (!hasJoined()) {
                     final UUID replica = peer.replicaId();
                     reservations.remove(replica, this);
                     peers.put(replica, this);
-                    joining = false;
                     permit.release();
                 }
                 state = advertised;
@@ -532,7 +561,7 @@ public final class MeshRuntime implements AutoCloseable {
         @Override
         public void close() {
             synchronized (MeshRuntime.this) {
-                if (joining) {
+                if (!hasJoined()) {
                     permit.release();
                     if (peer != null && reservations.remove(peer.replicaId(), this)) {
                         MeshRuntime.this.notifyAll();

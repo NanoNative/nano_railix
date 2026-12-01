@@ -22,6 +22,7 @@ final class PeerProtocol {
             "type", "logicalBuildId", "meshId", "replicaId", "incarnationId");
     private static final Set<String> STATE_FIELDS = Set.of(
             "type", "status", "advertisedEndpoint", "availableFlowSlots", "peerHints", "offloadFlow");
+    private static final RailixValue.ArrayValue NO_PEER_HINTS = RailixValue.array(List.of());
     private static final Set<String> PEER_STATUSES = Set.of("starting", "ready", "draining");
     private static final Pattern UUID_TEXT = Pattern.compile("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}");
     private static final Pattern FLOW_ID = Pattern.compile("[a-z][a-z0-9-]{0,63}");
@@ -65,7 +66,7 @@ final class PeerProtocol {
                 "status", RailixValue.string(status),
                 "advertisedEndpoint", advertised.value(),
                 "availableFlowSlots", RailixValue.number(flowCapacity), "offloadFlow", offloadFlow,
-                "peerHints", RailixValue.array(List.of())
+                "peerHints", NO_PEER_HINTS
         )));
     }
 
@@ -84,8 +85,19 @@ final class PeerProtocol {
                 && isNonNegativeInt(slots)
                 && (fields.get("offloadFlow") instanceof RailixValue.NullValue
                         || FLOW_ID.matcher(text(fields.get("offloadFlow"))).matches())
-                && fields.get("peerHints") instanceof RailixValue.ArrayValue hints
-                && hints.values().isEmpty();
+                && NO_PEER_HINTS.equals(fields.get("peerHints"));
+    }
+
+    static boolean sameAdvertisement(final RailixValue.ObjectValue state, final RailixValue.ObjectValue published) {
+        final Map<String, RailixValue> fields = state.values();
+        final Map<String, RailixValue> previous = published.values();
+        // The reader has checked the type. The four advertised fields and empty hints account for the rest.
+        return fields.size() == STATE_FIELDS.size()
+                && NO_PEER_HINTS.equals(fields.get("peerHints"))
+                && previous.get("status").equals(fields.get("status"))
+                && previous.get("advertisedEndpoint").equals(fields.get("advertisedEndpoint"))
+                && previous.get("availableFlowSlots").equals(fields.get("availableFlowSlots"))
+                && previous.get("offloadFlow").equals(fields.get("offloadFlow"));
     }
 
     static Optional<RailixValue.ObjectValue> read(final PeerChannel channel) throws IOException, InterruptedException {

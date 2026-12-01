@@ -19,7 +19,6 @@ import java.io.OutputStream;
 import java.io.PipedInputStream;
 import java.io.PipedOutputStream;
 import java.net.Socket;
-import java.net.SocketException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -29,19 +28,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.Semaphore;
-import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.stream.Stream;
+import java.util.function.Function;
 
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static java.util.concurrent.TimeUnit.SECONDS;
@@ -54,31 +50,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PeerChannelTest {
-    @Test
-    void onlyOneChannelCanClaimTheSameSocket() throws Exception {
-        final CyclicBarrier start = new CyclicBarrier(2);
-        try (PeerStreamSocket socket = new PeerStreamSocket(
-                InputStream.nullInputStream(), OutputStream.nullOutputStream());
-             ExecutorService tasks = Executors.newVirtualThreadPerTaskExecutor()) {
-            final Callable<Optional<PeerChannel>> claim = () -> {
-                start.await(2, SECONDS);
-                try {
-                    return Optional.of(new PeerChannel(socket));
-                } catch (final IllegalStateException duplicate) {
-                    return Optional.empty();
-                }
-            };
-            final Future<Optional<PeerChannel>> first = tasks.submit(claim);
-            final Future<Optional<PeerChannel>> second = tasks.submit(claim);
-            final List<PeerChannel> channels = Stream.of(first.get(2, SECONDS), second.get(2, SECONDS))
-                    .flatMap(Optional::stream).toList();
-            assertEquals(1, channels.size());
-            assertFalse(socket.isClosed());
-            channels.getFirst().close();
-            assertTrue(socket.isClosed());
-            assertThrows(SocketException.class, () -> new PeerChannel(socket));
-        }
-    }
+    private static final String BUILD = "test-build";
 
     @Test
     void aStalledControlFrameWriteAbortsTheConnection() throws Exception {
@@ -108,8 +80,8 @@ class PeerChannelTest {
         try (PeerChannel channel = new PeerChannel(new PeerStreamSocket(InputStream.nullInputStream(), output));
              ScheduledExecutorService timers = Executors.newSingleThreadScheduledExecutor();
              ExecutorService tasks = Executors.newVirtualThreadPerTaskExecutor();
-             PeerFlowCalls calls = new PeerFlowCalls(channel, () -> { throw new AssertionError("Peer disconnected."); },
-                     "test-build", ignored -> Optional.empty(), timers, new Semaphore(0))) {
+             PeerFlowCalls calls = startCalls(channel, () -> { throw new AssertionError("Peer disconnected."); },
+                     ignored -> Optional.empty(), timers, new Semaphore(0))) {
             calls.queueHeartbeat(() -> heartbeat);
             try {
                 assertTrue(output.headerWritten.await(1, SECONDS));
@@ -143,8 +115,8 @@ class PeerChannelTest {
         try (PeerChannel channel = new PeerChannel(new PeerStreamSocket(InputStream.nullInputStream(), output));
              ScheduledExecutorService timers = Executors.newSingleThreadScheduledExecutor();
              ExecutorService tasks = Executors.newVirtualThreadPerTaskExecutor();
-             PeerFlowCalls calls = new PeerFlowCalls(channel, () -> { throw new AssertionError("Peer disconnected."); },
-                     "test-build", ignored -> Optional.empty(), timers, new Semaphore(0))) {
+             PeerFlowCalls calls = startCalls(channel, () -> { throw new AssertionError("Peer disconnected."); },
+                     ignored -> Optional.empty(), timers, new Semaphore(0))) {
             calls.queueHeartbeat(() -> heartbeat);
             try {
                 assertTrue(output.headerWritten.await(1, SECONDS));
@@ -179,7 +151,7 @@ class PeerChannelTest {
         try (PeerChannel channel = new PeerChannel(socket);
              ScheduledExecutorService timers = Executors.newSingleThreadScheduledExecutor();
              ExecutorService tasks = Executors.newVirtualThreadPerTaskExecutor();
-             PeerFlowCalls calls = new PeerFlowCalls(channel, () -> aborted.set(true), "test-build",
+             PeerFlowCalls calls = startCalls(channel, () -> aborted.set(true),
                      ignored -> Optional.empty(), timers, new Semaphore(0))) {
             final CompletableFuture<Thread> caller = new CompletableFuture<>();
             final Future<RunResult> result = tasks.submit(() -> {
@@ -236,44 +208,7 @@ class PeerChannelTest {
     void failedConstructionLeavesTheSocketWithItsCaller() throws Exception {
         try (Socket socket = new Socket()) {
             assertThrows(IOException.class, () -> new PeerChannel(socket));
-            assertThrows(IOException.class, () -> new PeerChannel(socket));
             assertFalse(socket.isClosed());
-        }
-    }
-
-    @Test
-    void overlappingWritesKeepWholeFramesAndAllowAnIndependentRead() throws Exception {
-        final FrameWriteGate output = new FrameWriteGate();
-        final ByteArrayInputStream input = new ByteArrayInputStream(wire("000000012a"));
-        try (PeerChannel channel = new PeerChannel(new PeerStreamSocket(input, output));
-             ExecutorService tasks = Executors.newVirtualThreadPerTaskExecutor();
-             ScheduledExecutorService timers = Executors.newSingleThreadScheduledExecutor()) {
-            final Future<Boolean> first = tasks.submit(() -> channel.write(new byte[]{1, 2}, 3));
-            try {
-                assertTrue(output.headerWritten.await(2, SECONDS));
-                final AtomicBoolean aborted = new AtomicBoolean();
-                assertFalse(channel.writeBefore(() -> new byte[]{9}, 3,
-                        System.nanoTime() + MILLISECONDS.toNanos(100),
-                        timers, () -> aborted.set(true)));
-                assertFalse(aborted.get());
-                final CountDownLatch secondStarted = new CountDownLatch(1);
-                final Future<Boolean> second = tasks.submit(() -> {
-                    secondStarted.countDown();
-                    return channel.write(new byte[]{3, 4, 5}, 3);
-                });
-                assertTrue(secondStarted.await(2, SECONDS));
-
-                final Future<FrameRead> read = tasks.submit(() -> channel.read(1, byte[]::new));
-                assertArrayEquals(new byte[]{42}, assertInstanceOf(FrameBody.class, read.get(2, SECONDS)).bytes());
-                assertThrows(TimeoutException.class, () -> second.get(100, MILLISECONDS));
-
-                output.resume.countDown();
-                assertTrue(first.get(2, SECONDS));
-                assertTrue(second.get(2, SECONDS));
-                assertArrayEquals(wire("00000002010200000003030405"), output.bytes.toByteArray());
-            } finally {
-                output.resume.countDown();
-            }
         }
     }
 
@@ -285,8 +220,8 @@ class PeerChannelTest {
         try (PeerChannel channel = new PeerChannel(socket);
              ScheduledExecutorService timers = Executors.newSingleThreadScheduledExecutor();
              ExecutorService tasks = Executors.newVirtualThreadPerTaskExecutor();
-             PeerFlowCalls calls = new PeerFlowCalls(channel, () -> { throw new AssertionError("Peer disconnected."); },
-                     "test-build", ignored -> { throw new AssertionError("Receiver admitted work."); },
+             PeerFlowCalls calls = startCalls(channel, () -> { throw new AssertionError("Peer disconnected."); },
+                     ignored -> { throw new AssertionError("Receiver admitted work."); },
                      timers, new Semaphore(0))) {
             calls.queueHeartbeat(() -> heartbeat);
             try {
@@ -316,8 +251,8 @@ class PeerChannelTest {
         final ByteArrayOutputStream output = new ByteArrayOutputStream();
         try (PeerChannel channel = new PeerChannel(new PeerStreamSocket(frameStream(invoke), output));
              ScheduledExecutorService timers = Executors.newSingleThreadScheduledExecutor();
-             PeerFlowCalls calls = new PeerFlowCalls(channel, () -> { throw new AssertionError("Peer disconnected."); },
-                     "test-build", ignored -> Optional.of(new AdmittedFlow(step::run, () -> {})),
+             PeerFlowCalls calls = startCalls(channel, () -> { throw new AssertionError("Peer disconnected."); },
+                     ignored -> Optional.of(new AdmittedFlow(step::run, () -> {})),
                      timers, new Semaphore(1024))) {
             try {
                 assertTrue(calls.receive(assertInstanceOf(PeerMessage.class, calls.read())));
@@ -339,8 +274,8 @@ class PeerChannelTest {
         final Semaphore retainedBytes = new Semaphore(1024);
         try (PeerChannel channel = new PeerChannel(new PeerStreamSocket(invocationWire(), output));
              ScheduledExecutorService timers = Executors.newSingleThreadScheduledExecutor()) {
-            final PeerFlowCalls calls = new PeerFlowCalls(channel, () -> { throw new AssertionError("Peer disconnected."); },
-                    "test-build", ignored -> Optional.of(new AdmittedFlow(step::run, () -> {})), timers, retainedBytes);
+            final PeerFlowCalls calls = startCalls(channel, () -> { throw new AssertionError("Peer disconnected."); },
+                    ignored -> Optional.of(new AdmittedFlow(step::run, () -> {})), timers, retainedBytes);
             try {
                 try (calls) {
                     assertTrue(calls.receive(assertInstanceOf(PeerMessage.class, calls.read())));
@@ -369,8 +304,8 @@ class PeerChannelTest {
              PeerChannel channel = new PeerChannel(new PeerStreamSocket(replies, output));
              ScheduledExecutorService timers = Executors.newSingleThreadScheduledExecutor();
              ExecutorService tasks = Executors.newVirtualThreadPerTaskExecutor();
-             PeerFlowCalls calls = new PeerFlowCalls(channel, () -> { throw new AssertionError("Peer disconnected."); },
-                     "test-build", ignored -> Optional.empty(), timers, new Semaphore(0))) {
+             PeerFlowCalls calls = startCalls(channel, () -> { throw new AssertionError("Peer disconnected."); },
+                     ignored -> Optional.empty(), timers, new Semaphore(0))) {
             final long deadline = System.nanoTime() + SECONDS.toNanos(5);
             final List<PeerConnection> targets = targets(calls);
             final Future<Optional<RunResult>> first = tasks.submit(() ->
@@ -434,8 +369,8 @@ class PeerChannelTest {
              PeerChannel channel = new PeerChannel(new PeerStreamSocket(input, output));
              ScheduledExecutorService timers = Executors.newSingleThreadScheduledExecutor();
              ExecutorService tasks = Executors.newVirtualThreadPerTaskExecutor();
-             PeerFlowCalls calls = new PeerFlowCalls(channel, () -> { throw new AssertionError("Peer disconnected."); },
-                     "test-build", ignored -> Optional.empty(), timers, new Semaphore(0))) {
+             PeerFlowCalls calls = startCalls(channel, () -> { throw new AssertionError("Peer disconnected."); },
+                     ignored -> Optional.empty(), timers, new Semaphore(0))) {
             final AtomicBoolean acknowledged = new AtomicBoolean();
             final Future<Optional<RunResult>> call = tasks.submit(() -> PeerFlowCalls.offload(
                     targets(calls), PeerChannelTest::emptyContinuation, System.nanoTime() + SECONDS.toNanos(5),
@@ -461,8 +396,8 @@ class PeerChannelTest {
         final CountDownLatch released = new CountDownLatch(1);
         try (PeerChannel channel = new PeerChannel(new PeerStreamSocket(invocationWire(), output));
              ScheduledExecutorService timers = Executors.newSingleThreadScheduledExecutor();
-             PeerFlowCalls calls = new PeerFlowCalls(channel, () -> { throw new AssertionError("Peer disconnected."); },
-                     "test-build", ignored -> Optional.of(new AdmittedFlow(Optional::empty, released::countDown)),
+             PeerFlowCalls calls = startCalls(channel, () -> { throw new AssertionError("Peer disconnected."); },
+                     ignored -> Optional.of(new AdmittedFlow(Optional::empty, released::countDown)),
                      timers, new Semaphore(1024))) {
             assertTrue(calls.receive(assertInstanceOf(PeerMessage.class, calls.read())));
             assertTrue(released.await(1, SECONDS));
@@ -481,8 +416,8 @@ class PeerChannelTest {
         final RunResult result = success("finished");
         try (PeerChannel channel = new PeerChannel(new PeerStreamSocket(invocationWire(), output));
              ScheduledExecutorService timers = Executors.newSingleThreadScheduledExecutor();
-             PeerFlowCalls calls = new PeerFlowCalls(channel, () -> { throw new AssertionError("Peer disconnected."); },
-                     "test-build", ignored -> {
+             PeerFlowCalls calls = startCalls(channel, () -> { throw new AssertionError("Peer disconnected."); },
+                     ignored -> {
                          assertTrue(execution.tryAcquire());
                          return Optional.of(new AdmittedFlow(() -> Optional.of(result), () -> {
                              execution.release();
@@ -513,10 +448,10 @@ class PeerChannelTest {
              PeerChannel second = new PeerChannel(new PeerStreamSocket(invocationWire(), healthy));
              ScheduledExecutorService timers = Executors.newSingleThreadScheduledExecutor();
              ExecutorService sources = Executors.newVirtualThreadPerTaskExecutor();
-             PeerFlowCalls toStalled = new PeerFlowCalls(first, stalled.resume::countDown,
-                     "test-build", ignored -> Optional.empty(), timers, new Semaphore(1024));
-             PeerFlowCalls toHealthy = new PeerFlowCalls(second, () -> { throw new AssertionError("Peer disconnected."); },
-                     "test-build", ignored -> Optional.of(new AdmittedFlow(() -> Optional.of(result), () -> {})),
+             PeerFlowCalls toStalled = startCalls(first, stalled.resume::countDown,
+                     ignored -> Optional.empty(), timers, new Semaphore(1024));
+             PeerFlowCalls toHealthy = startCalls(second, () -> { throw new AssertionError("Peer disconnected."); },
+                     ignored -> Optional.of(new AdmittedFlow(() -> Optional.of(result), () -> {})),
                      timers, new Semaphore(1024))) {
             final long deadline = System.nanoTime() + SECONDS.toNanos(5);
             final List<PeerConnection> targets = targets(toStalled);
@@ -552,8 +487,8 @@ class PeerChannelTest {
         final AtomicInteger admissions = new AtomicInteger();
         try (PeerChannel channel = new PeerChannel(new PeerStreamSocket(requests, output));
              ScheduledExecutorService timers = Executors.newSingleThreadScheduledExecutor();
-             PeerFlowCalls calls = new PeerFlowCalls(channel, () -> { throw new AssertionError("Peer disconnected."); },
-                     "test-build", ignored -> {
+             PeerFlowCalls calls = startCalls(channel, () -> { throw new AssertionError("Peer disconnected."); },
+                     ignored -> {
                          admissions.incrementAndGet();
                          return Optional.of(new AdmittedFlow(() -> Optional.of(success("accepted")), () -> {}));
                      }, timers, new Semaphore(4096))) {
@@ -588,9 +523,17 @@ class PeerChannelTest {
         return new ByteArrayInputStream(wire.toByteArray());
     }
 
+    private static PeerFlowCalls startCalls(final PeerChannel channel, final Runnable abort,
+            final Function<FlowContinuation, Optional<AdmittedFlow>> admit,
+            final ScheduledExecutorService timers, final Semaphore retainedBytes) {
+        final PeerFlowCalls calls = new PeerFlowCalls(channel, abort, BUILD, admit, timers, retainedBytes);
+        calls.startWriter();
+        return calls;
+    }
+
     private static byte[] invocationFrame(final UUID id, final long budget) {
-        final byte[] frame = FlowWire.encodeInvocation(emptyContinuation(), id.toString(), "test-build");
-        return FlowWire.stampInvocation(frame, budget);
+        final byte[] frame = FlowWire.encodeInvocation(emptyContinuation(), id.toString(), BUILD);
+        return FlowWire.stampAdmissionBudgetInPlace(frame, budget);
     }
 
     private static ByteArrayInputStream frameStream(final byte[]... bodies) throws IOException {

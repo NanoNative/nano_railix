@@ -421,9 +421,10 @@ public final class RailixJson {
     }
 
     private void consumeNode() {
-        if (remainingNodes-- == 0) {
+        if (remainingNodes == 0) {
             throw failure("JSON exceeds the maximum node count.");
         }
+        remainingNodes--;
     }
 
     private RailixValue container(final boolean object) {

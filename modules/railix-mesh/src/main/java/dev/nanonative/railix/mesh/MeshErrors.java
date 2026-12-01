@@ -58,7 +58,6 @@ public final class MeshErrors {
     public static final String NO_CURRENT_TRUST_ANCHOR = "Mesh trust store has no currently valid CA certificate.";
 
     // Channels and framing.
-    public static final String SOCKET_ALREADY_CLAIMED = "Socket already has a peer channel.";
     public static final String SOCKET_CLOSED = "Peer socket is closed.";
     public static final String INVALID_RESERVED_BUFFER =
             "Reserved peer frame buffer must match the validated body length.";

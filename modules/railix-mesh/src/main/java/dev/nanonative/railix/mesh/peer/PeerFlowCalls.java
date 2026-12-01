@@ -59,6 +59,10 @@ public final class PeerFlowCalls implements AutoCloseable {
                 MAX_INVOCATION_WRITES + MAX_PENDING_REPLIES + MAX_PENDING_REFUSALS + 1);
     }
 
+    void startWriter() {
+        writer.start();
+    }
+
     /**
      * Tries eligible peers in order within one ingress deadline.
      * @param targets ready peers selected by placement
@@ -115,11 +119,10 @@ public final class PeerFlowCalls implements AutoCloseable {
     private Reply awaitReply(final OutgoingCall call) {
         final long deadline = call.deadline;
         try {
-            final Reply reply =
-                    call.reply.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+            final Reply reply = call.reply.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
             if (reply == Reply.NOT_ADMITTED) {
                 // Only a retry needs the previous writer to release the shared frame.
-                call.written.await(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+                call.written.await(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
             }
             return reply;
         } catch (final ExecutionException failure) {
@@ -199,7 +202,7 @@ public final class PeerFlowCalls implements AutoCloseable {
             return false;
         }
         if (!build.equals(PeerProtocol.text(fields.get(FlowWire.LOGICAL_BUILD_ID)))) {
-            return queueRefusal(id, "build-mismatch");
+            return refuseInvocation(id, "build-mismatch");
         }
         if (incoming.contains(id)) {
             return false;
@@ -221,20 +224,20 @@ public final class PeerFlowCalls implements AutoCloseable {
     private boolean admitIncoming(final String id, final FlowContinuation continuation,
                                   final long deadline, final int reserved) {
         if (!replies.tryAcquire()) {
-            return queueRefusal(id, "unavailable");
+            return refuseInvocation(id, "unavailable");
         }
         if (!retainedBytes.tryAcquire(reserved)) {
             replies.release();
-            return queueRefusal(id, "unavailable");
+            return refuseInvocation(id, "unavailable");
         }
         boolean started = false;
         try {
             if (deadline - System.nanoTime() <= 0) {
-                return queueRefusal(id, "expired");
+                return refuseInvocation(id, "expired");
             }
             final Optional<AdmittedFlow> flow = admit.apply(continuation);
             if (flow.isEmpty()) {
-                return queueRefusal(id, "unavailable");
+                return refuseInvocation(id, "unavailable");
             }
             startIncoming(id, flow.orElseThrow(), deadline, reserved);
             started = true;
@@ -332,8 +335,9 @@ public final class PeerFlowCalls implements AutoCloseable {
         return true;
     }
 
-    private boolean queueRefusal(final String id, final String reason) {
+    private boolean refuseInvocation(final String id, final String reason) {
         queueControl(refusals, () -> PeerProtocol.refusal(id, reason));
+        // The session keeps reading even if the refusal queue was full.
         return true;
     }
 
@@ -409,7 +413,7 @@ public final class PeerFlowCalls implements AutoCloseable {
                 return PeerFrames.NO_BODY;
             }
             writeStarted = true;
-            return FlowWire.stampInvocation(frame, deadline - System.nanoTime());
+            return FlowWire.stampAdmissionBudgetInPlace(frame, deadline - System.nanoTime());
         }
 
         private synchronized void receive(final Reply received) {
@@ -420,8 +424,10 @@ public final class PeerFlowCalls implements AutoCloseable {
 
         private synchronized Reply abandon(final Reply unsent) {
             abandoned = true;
-            reply.complete(writeStarted ? Reply.UNCERTAIN : unsent);
-            return reply.join();
+            final Reply fallback = writeStarted ? Reply.UNCERTAIN : unsent;
+            // Keep the first reply if one already arrived.
+            reply.complete(fallback);
+            return reply.getNow(fallback);
         }
     }
 }

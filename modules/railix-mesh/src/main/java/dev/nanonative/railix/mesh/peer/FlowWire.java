@@ -88,7 +88,7 @@ final class FlowWire {
     }
 
     // The invocation envelope puts the budget first. Only the writer changes it.
-    static byte[] stampInvocation(final byte[] frame, final long remaining) {
+    static byte[] stampAdmissionBudgetInPlace(final byte[] frame, final long remaining) {
         long nanos = Math.clamp(remaining, 0L, MAX_ADMISSION_NANOS);
         for (int index = BUDGET_PREFIX.length() + EMPTY_BUDGET.length() - 1; index >= BUDGET_PREFIX.length(); index--) {
             frame[index] = (byte) ('0' + nanos % 10);
