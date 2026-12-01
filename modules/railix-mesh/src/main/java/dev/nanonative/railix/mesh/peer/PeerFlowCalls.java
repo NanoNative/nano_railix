@@ -5,6 +5,7 @@ import dev.nanonative.railix.core.runtime.RunResult;
 import dev.nanonative.railix.core.value.RailixJson;
 import dev.nanonative.railix.core.value.RailixValue;
 import dev.nanonative.railix.mesh.AdmittedFlow;
+import dev.nanonative.railix.mesh.MeshUtil;
 import dev.nanonative.railix.mesh.OffloadResult;
 
 import java.io.IOException;
@@ -168,11 +169,10 @@ public final class PeerFlowCalls implements AutoCloseable {
 
     boolean receive(final PeerMessage message) {
         final Map<String, RailixValue> fields = message.value().values();
-        final RailixValue invocationId = fields.get("id");
-        if (!PeerProtocol.uuid(invocationId)) {
+        final String id = PeerProtocol.text(fields.get("id"));
+        if (!MeshUtil.isCanonicalUuid(id)) {
             return false;
         }
-        final String id = PeerProtocol.text(invocationId);
         return switch (PeerProtocol.text(fields.get("type"))) {
             case "invoke" -> receiveInvoke(id, message);
             case "outcome" -> fields.size() == 3 && receiveOutcome(id, fields.get("payload"));

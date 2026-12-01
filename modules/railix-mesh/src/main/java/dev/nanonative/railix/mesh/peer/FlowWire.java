@@ -8,6 +8,7 @@ import dev.nanonative.railix.core.value.RailixData;
 import dev.nanonative.railix.core.value.RailixJson;
 import dev.nanonative.railix.core.value.RailixValue;
 import dev.nanonative.railix.mesh.MeshErrors;
+import dev.nanonative.railix.mesh.MeshUtil;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -28,7 +29,7 @@ final class FlowWire {
             ADMISSION_NANOS, "type", "id", LOGICAL_BUILD_ID, TRIGGER, TRIGGER_OUTCOME, INPUT);
 
     private static final long MAX_ADMISSION_NANOS = TimeUnit.SECONDS.toNanos(5);
-    private static final String EMPTY_BUDGET = "0000000000";
+    private static final String EMPTY_BUDGET = "0".repeat(MeshUtil.ADMISSION_BUDGET_DIGITS);
     private static final String BUDGET_PREFIX = "{\"" + ADMISSION_NANOS + "\":\"";
     private static final int MAX_DATA = PeerFrames.MAX_DATA_BODY_BYTES - PeerFrames.MAX_CONTROL_BODY_BYTES;
     // The outer object takes the place of the input value when counting envelope nodes.
@@ -96,18 +97,7 @@ final class FlowWire {
     }
 
     static long admissionNanos(final RailixValue value) {
-        final String digits = PeerProtocol.text(value);
-        if (digits.length() != EMPTY_BUDGET.length()) {
-            return -1;
-        }
-        long nanos = 0;
-        for (int index = 0; index < digits.length(); index++) {
-            final int digit = digits.charAt(index) - '0';
-            if (digit < 0 || digit > 9) {
-                return -1;
-            }
-            nanos = nanos * 10 + digit;
-        }
+        final long nanos = MeshUtil.parseAdmissionBudget(PeerProtocol.text(value));
         return nanos <= MAX_ADMISSION_NANOS ? nanos : -1;
     }
 

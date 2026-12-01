@@ -6,6 +6,7 @@ import dev.nanonative.railix.core.value.RailixJson;
 import dev.nanonative.railix.core.value.RailixValue;
 import dev.nanonative.railix.mesh.AdmittedFlow;
 import dev.nanonative.railix.mesh.MeshErrors;
+import dev.nanonative.railix.mesh.MeshUtil;
 import dev.nanonative.railix.mesh.OffloadResult;
 import dev.nanonative.railix.mesh.PeerEndpoint;
 import org.junit.jupiter.api.Test;
@@ -56,13 +57,13 @@ class PeerChannelTest {
 
     @Test
     void acceptsOnlyCanonicalInvocationIds() {
-        assertTrue(PeerProtocol.uuid(RailixValue.string("01234567-89ab-cdef-0123-456789abcdef")));
+        assertTrue(MeshUtil.isCanonicalUuid("01234567-89ab-cdef-0123-456789abcdef"));
         for (final String invalid : List.of(
                 "01234567-89ab-cdef-0123-456789abcde",
                 "01234567-89ab-cdef-0123-456789ABCDEF",
                 "01234567_89ab-cdef-0123-456789abcdef",
                 "01234567-89ab-cdef-0123-456789abcdeg")) {
-            assertFalse(PeerProtocol.uuid(RailixValue.string(invalid)), invalid);
+            assertFalse(MeshUtil.isCanonicalUuid(invalid), invalid);
         }
     }
 
@@ -191,7 +192,7 @@ class PeerChannelTest {
             final ByteArrayInputStream frames = new ByteArrayInputStream(output.bytes.toByteArray());
             final Map<String, RailixValue> invocation = response(frames).values();
             assertEquals(RailixValue.string("invoke"), invocation.get("type"));
-            assertTrue(PeerProtocol.uuid(invocation.get("id")));
+            assertTrue(MeshUtil.isCanonicalUuid(PeerProtocol.text(invocation.get("id"))));
             assertEquals(0, frames.available());
             assertFalse(aborted.get());
         }

@@ -3,6 +3,7 @@ package dev.nanonative.railix.mesh.peer;
 import dev.nanonative.railix.core.value.RailixJson;
 import dev.nanonative.railix.core.value.RailixValue;
 import dev.nanonative.railix.mesh.MeshErrors;
+import dev.nanonative.railix.mesh.MeshUtil;
 import dev.nanonative.railix.mesh.PeerEndpoint;
 import dev.nanonative.railix.mesh.PeerStatus;
 
@@ -15,7 +16,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.regex.Pattern;
 
 final class PeerProtocol {
     static final int MAX_NODES = 65_536;
@@ -28,7 +28,6 @@ final class PeerProtocol {
             PeerStatus.Phase.STARTING.label(), PeerStatus.Phase.STARTING,
             PeerStatus.Phase.READY.label(), PeerStatus.Phase.READY,
             PeerStatus.Phase.DRAINING.label(), PeerStatus.Phase.DRAINING);
-    private static final Pattern FLOW_ID = Pattern.compile("[a-z][a-z0-9-]{0,63}");
     private static final BigDecimal MAX_INTEGER = BigDecimal.valueOf(Integer.MAX_VALUE);
     private static final int LIMIT = PeerFrames.MAX_CONTROL_BODY_BYTES;
 
@@ -49,7 +48,7 @@ final class PeerProtocol {
         final Map<String, RailixValue> fields = hello.values();
         if (!fields.keySet().equals(HELLO_FIELDS)
                 || !"hello.v1".equals(text(fields.get("type")))
-                || !uuid(fields.get("incarnationId"))) {
+                || !MeshUtil.isCanonicalUuid(text(fields.get("incarnationId")))) {
             return Optional.of(MeshErrors.INVALID_HELLO);
         }
         if (peer.equals(local) || !peer.toString().equals(text(fields.get("replicaId")))
@@ -87,7 +86,7 @@ final class PeerProtocol {
                 && fields.get("availableFlowSlots") instanceof RailixValue.NumberValue slots
                 && isNonNegativeInt(slots)
                 && (fields.get("offloadFlow") instanceof RailixValue.NullValue
-                        || FLOW_ID.matcher(text(fields.get("offloadFlow"))).matches())
+                        || MeshUtil.isFlowId(text(fields.get("offloadFlow"))))
                 && NO_PEER_HINTS.equals(fields.get("peerHints"));
     }
 
@@ -143,24 +142,6 @@ final class PeerProtocol {
 
     static String text(final RailixValue value) {
         return value instanceof RailixValue.StringValue string ? string.value() : "";
-    }
-
-    static boolean uuid(final RailixValue value) {
-        final String id = text(value);
-        if (id.length() != 36) {
-            return false;
-        }
-        for (int index = 0; index < id.length(); index++) {
-            final char character = id.charAt(index);
-            final boolean valid = switch (index) {
-                case 8, 13, 18, 23 -> character == '-';
-                default -> (character >= '0' && character <= '9') || (character >= 'a' && character <= 'f');
-            };
-            if (!valid) {
-                return false;
-            }
-        }
-        return true;
     }
 
     static boolean isNonNegativeInt(final RailixValue.NumberValue number) {

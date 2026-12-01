@@ -16,7 +16,6 @@ import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.UUID;
-import java.util.regex.Pattern;
 
 record MeshConfig(UUID meshId, PeerEndpoint listen, PeerEndpoint advertised, List<PeerEndpoint> bootstrap,
                   int flowCapacity, MeshStore identity, MeshStore trust, Optional<String> offloadFlow) {
@@ -24,7 +23,6 @@ record MeshConfig(UUID meshId, PeerEndpoint listen, PeerEndpoint advertised, Lis
     private static final Set<String> FIELDS = Set.of("meshId", "listenEndpoint", "advertisedEndpoint",
             "bootstrapEndpoints", "flowCapacity", "identityStore", "trustStore");
     private static final String OFFLOAD_FLOW = "offloadFlow";
-    private static final Pattern UUID_TEXT = Pattern.compile("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}");
 
     static MeshConfig load(final Path path) throws IOException {
         if (!Files.readAttributes(path, BasicFileAttributes.class).isRegularFile()) {
@@ -46,7 +44,7 @@ record MeshConfig(UUID meshId, PeerEndpoint listen, PeerEndpoint advertised, Lis
             throw new IOException(MeshErrors.INVALID_CONFIG);
         }
         final Map<String, RailixValue> values = config.values();
-        if (!(values.get("meshId") instanceof RailixValue.StringValue id) || !uuid(id.value())) {
+        if (!(values.get("meshId") instanceof RailixValue.StringValue id) || !MeshUtil.isCanonicalUuid(id.value())) {
             throw new IOException(MeshErrors.INVALID_MESH_ID);
         }
         final PeerEndpoint listen = PeerEndpoint.read(values.get("listenEndpoint"))
@@ -84,9 +82,5 @@ record MeshConfig(UUID meshId, PeerEndpoint listen, PeerEndpoint advertised, Lis
         }
         return new MeshConfig(UUID.fromString(id.value()), listen, advertised, bootstrap, capacity.getAsInt(),
                 identity, trust, offloadFlow);
-    }
-
-    private static boolean uuid(final String text) {
-        return UUID_TEXT.matcher(text).matches();
     }
 }
