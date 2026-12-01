@@ -2,8 +2,10 @@ package dev.nanonative.railix.mesh.peer;
 
 import dev.nanonative.railix.core.project.FlowContinuation;
 import dev.nanonative.railix.core.value.RailixValue;
+import dev.nanonative.railix.mesh.AdmittedFlow;
 import dev.nanonative.railix.mesh.MeshErrors;
 import dev.nanonative.railix.mesh.PeerEndpoint;
+import dev.nanonative.railix.mesh.PeerStatus;
 
 import javax.net.ssl.SSLException;
 import java.io.IOException;
@@ -13,7 +15,6 @@ import java.net.SocketTimeoutException;
 import java.nio.file.Path;
 import java.security.GeneralSecurityException;
 import java.time.Duration;
-import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.RejectedExecutionException;
@@ -120,7 +121,7 @@ public final class PeerSession implements AutoCloseable {
      */
     public boolean accept(final Socket transport, final long deadline,
                           final Consumer<PeerConnection> onAuthenticated, final BooleanSupplier reserve,
-                          final Predicate<RailixValue.ObjectValue> onState,
+                          final Predicate<PeerStatus> onState,
                           final Consumer<String> onRejected)
             throws InterruptedException {
         try {
@@ -144,7 +145,7 @@ public final class PeerSession implements AutoCloseable {
      */
     public boolean dial(final InetSocketAddress address, final long deadline,
                         final Consumer<PeerConnection> onAuthenticated, final BooleanSupplier reserve,
-                        final Predicate<RailixValue.ObjectValue> onState,
+                        final Predicate<PeerStatus> onState,
                         final Consumer<String> onRejected)
             throws InterruptedException {
         try {
@@ -157,7 +158,7 @@ public final class PeerSession implements AutoCloseable {
 
     private boolean join(final PeerTlsConnection connection, final long deadline,
                          final Consumer<PeerConnection> onAuthenticated, final BooleanSupplier reserve,
-                         final Predicate<RailixValue.ObjectValue> onState,
+                         final Predicate<PeerStatus> onState,
                          final Consumer<String> onRejected)
             throws InterruptedException {
         final AtomicLong expires = new AtomicLong(deadline);
@@ -188,13 +189,13 @@ public final class PeerSession implements AutoCloseable {
                 onRejected.accept(MeshErrors.JOIN_TIMEOUT);
                 return false;
             }
-            final RailixValue.ObjectValue initialView = observedPeer(peer, peerState.orElseThrow());
+            final RailixValue.ObjectValue initialState = peerState.orElseThrow();
             flows.startWriter();
-            joined = onState.test(initialView);
+            joined = onState.test(PeerProtocol.peerStatus(peer.incarnationId(), initialState));
             if (!joined) {
                 return false;
             }
-            heartbeatReceived = exchangeHeartbeats(peer, initialView, expires, onState);
+            heartbeatReceived = exchangeHeartbeats(peer, initialState, expires, onState);
         } catch (final IOException failure) {
             if (!joined) {
                 onRejected.accept(expires.get() == 0 ? MeshErrors.JOIN_TIMEOUT : MeshErrors.PEER_UNAVAILABLE);
@@ -269,8 +270,8 @@ public final class PeerSession implements AutoCloseable {
     }
 
     private boolean exchangeHeartbeats(final PeerConnection peer,
-                                       final RailixValue.ObjectValue initialView, final AtomicLong expires,
-                                       final Predicate<RailixValue.ObjectValue> onState)
+                                       final RailixValue.ObjectValue initialState, final AtomicLong expires,
+                                       final Predicate<PeerStatus> onState)
             throws InterruptedException {
         final PeerFlowCalls flows = peer.flows();
         final ScheduledFuture<?> heartbeat;
@@ -282,7 +283,7 @@ public final class PeerSession implements AutoCloseable {
         }
         boolean heartbeatReceived = false;
         try {
-            RailixValue.ObjectValue publishedState = initialView;
+            RailixValue.ObjectValue publishedState = initialState;
             while (!Thread.currentThread().isInterrupted()) {
                 if (!(flows.read() instanceof PeerMessage message)) {
                     break;
@@ -308,11 +309,10 @@ public final class PeerSession implements AutoCloseable {
                 if (!changed) {
                     continue;
                 }
-                final RailixValue.ObjectValue updated = observedPeer(peer, state);
-                if (!onState.test(updated)) {
+                if (!onState.test(PeerProtocol.peerStatus(peer.incarnationId(), state))) {
                     break;
                 }
-                publishedState = updated;
+                publishedState = state;
             }
         } catch (final IOException disconnected) {
             // The session ended. An earlier heartbeat still counts for retry backoff.
@@ -320,18 +320,6 @@ public final class PeerSession implements AutoCloseable {
             heartbeat.cancel(false);
         }
         return heartbeatReceived;
-    }
-
-    private static RailixValue.ObjectValue observedPeer(final PeerConnection peer, final RailixValue.ObjectValue state) {
-        final Map<String, RailixValue> fields = state.values();
-        return RailixValue.object(Map.of(
-                "replicaId", RailixValue.string(peer.replicaId().toString()),
-                "incarnationId", RailixValue.string(peer.incarnationId().toString()),
-                "status", fields.get("status"),
-                "advertisedEndpoint", fields.get("advertisedEndpoint"),
-                "availableFlowSlots", fields.get("availableFlowSlots"),
-                "offloadFlow", fields.get("offloadFlow")
-        ));
     }
 
     private static void expire(final PeerTlsConnection connection, final AtomicLong expires) {

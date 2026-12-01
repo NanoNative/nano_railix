@@ -4,7 +4,9 @@ import dev.nanonative.railix.core.project.FlowContinuation;
 import dev.nanonative.railix.core.runtime.RunResult;
 import dev.nanonative.railix.core.value.RailixJson;
 import dev.nanonative.railix.core.value.RailixValue;
+import dev.nanonative.railix.mesh.AdmittedFlow;
 import dev.nanonative.railix.mesh.MeshErrors;
+import dev.nanonative.railix.mesh.OffloadResult;
 import dev.nanonative.railix.mesh.PeerEndpoint;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -53,6 +55,28 @@ class PeerChannelTest {
     private static final String BUILD = "test-build";
 
     @Test
+    void acceptsOnlyCanonicalInvocationIds() {
+        assertTrue(PeerProtocol.uuid(RailixValue.string("01234567-89ab-cdef-0123-456789abcdef")));
+        for (final String invalid : List.of(
+                "01234567-89ab-cdef-0123-456789abcde",
+                "01234567-89ab-cdef-0123-456789ABCDEF",
+                "01234567_89ab-cdef-0123-456789abcdef",
+                "01234567-89ab-cdef-0123-456789abcdeg")) {
+            assertFalse(PeerProtocol.uuid(RailixValue.string(invalid)), invalid);
+        }
+    }
+
+    @Test
+    void acceptsOnlyFixedWidthAdmissionBudgetsInRange() {
+        assertEquals(0L, FlowWire.admissionNanos(RailixValue.string("0000000000")));
+        assertEquals(5_000_000_000L, FlowWire.admissionNanos(RailixValue.string("5000000000")));
+        for (final String invalid : List.of("123456789", "00000000000", "+000000000", "000000000\u0661", "5000000001")) {
+            assertEquals(-1L, FlowWire.admissionNanos(RailixValue.string(invalid)), invalid);
+        }
+        assertEquals(-1L, FlowWire.admissionNanos(RailixValue.number(5000000000L)));
+    }
+
+    @Test
     void aStalledControlFrameWriteAbortsTheConnection() throws Exception {
         final FrameWriteGate output = new FrameWriteGate();
         final CountDownLatch aborted = new CountDownLatch(1);
@@ -87,9 +111,9 @@ class PeerChannelTest {
                 assertTrue(output.headerWritten.await(1, SECONDS));
                 final long deadline = System.nanoTime() + SECONDS.toNanos(5);
                 final CompletableFuture<Thread> caller = new CompletableFuture<>();
-                final Future<Optional<RunResult>> call = tasks.submit(() -> {
+                final Future<OffloadResult> call = tasks.submit(() -> {
                     caller.complete(Thread.currentThread());
-                    return PeerFlowCalls.offload(targets(calls), PeerChannelTest::emptyContinuation, deadline, ignored -> {});
+                    return invoke(calls, deadline);
                 });
                 awaitTimedWait(caller.get(1, SECONDS));
                 final long releasedAt = System.nanoTime();
@@ -100,7 +124,7 @@ class PeerChannelTest {
                 final long budget = FlowWire.admissionNanos(response(frames).values().get(FlowWire.ADMISSION_NANOS));
                 assertTrue(budget > 0 && budget <= deadline - releasedAt);
                 calls.close();
-                assertTrue(call.get(1, SECONDS).isPresent());
+                assertEquals(OffloadResult.Incomplete.UNCERTAIN, call.get(1, SECONDS));
             } finally {
                 output.resume.countDown();
             }
@@ -111,7 +135,6 @@ class PeerChannelTest {
     void interruptionBeforeDispatchCancelsWithoutWritingAFrame() throws Exception {
         final FrameWriteGate output = new FrameWriteGate();
         final byte[] heartbeat = readyState();
-        final AtomicInteger offloaded = new AtomicInteger();
         try (PeerChannel channel = new PeerChannel(new PeerStreamSocket(InputStream.nullInputStream(), output));
              ScheduledExecutorService timers = Executors.newSingleThreadScheduledExecutor();
              ExecutorService tasks = Executors.newVirtualThreadPerTaskExecutor();
@@ -121,16 +144,14 @@ class PeerChannelTest {
             try {
                 assertTrue(output.headerWritten.await(1, SECONDS));
                 final CompletableFuture<Thread> caller = new CompletableFuture<>();
-                final Future<RunResult> result = tasks.submit(() -> {
+                final Future<OffloadResult> result = tasks.submit(() -> {
                     caller.complete(Thread.currentThread());
-                    return PeerFlowCalls.offload(targets(calls), PeerChannelTest::emptyContinuation,
-                            System.nanoTime() + SECONDS.toNanos(5), ignored -> offloaded.incrementAndGet()).orElseThrow();
+                    return invoke(calls, System.nanoTime() + SECONDS.toNanos(5));
                 });
                 final Thread source = caller.get(1, SECONDS);
                 awaitTimedWait(source);
                 source.interrupt();
-                assertInstanceOf(RunResult.Cancelled.class, result.get(1, SECONDS));
-                assertEquals(0, offloaded.get());
+                assertEquals(OffloadResult.Incomplete.CANCELLED, result.get(1, SECONDS));
             } finally {
                 output.resume.countDown();
             }
@@ -147,27 +168,20 @@ class PeerChannelTest {
         final FrameWriteGate output = new FrameWriteGate();
         final PeerStreamSocket socket = new PeerStreamSocket(InputStream.nullInputStream(), output);
         final AtomicBoolean aborted = new AtomicBoolean();
-        final AtomicInteger offloaded = new AtomicInteger();
         try (PeerChannel channel = new PeerChannel(socket);
              ScheduledExecutorService timers = Executors.newSingleThreadScheduledExecutor();
              ExecutorService tasks = Executors.newVirtualThreadPerTaskExecutor();
              PeerFlowCalls calls = startCalls(channel, () -> aborted.set(true),
                      ignored -> Optional.empty(), timers, new Semaphore(0))) {
             final CompletableFuture<Thread> caller = new CompletableFuture<>();
-            final Future<RunResult> result = tasks.submit(() -> {
+            final Future<OffloadResult> result = tasks.submit(() -> {
                 caller.complete(Thread.currentThread());
-                return PeerFlowCalls.offload(targets(calls), PeerChannelTest::emptyContinuation,
-                        System.nanoTime() + SECONDS.toNanos(5), acknowledged -> {
-                            assertFalse(acknowledged);
-                            offloaded.incrementAndGet();
-                        }).orElseThrow();
+                return invoke(calls, System.nanoTime() + SECONDS.toNanos(5));
             });
             try {
                 assertTrue(output.headerWritten.await(1, SECONDS));
                 caller.get(1, SECONDS).interrupt();
-                final RunResult.Failed failure = assertInstanceOf(RunResult.Failed.class, result.get(1, SECONDS));
-                assertEquals(MeshErrors.FLOW_UNCERTAIN, failure.failure().code());
-                assertEquals(1, offloaded.get());
+                assertEquals(OffloadResult.Incomplete.UNCERTAIN, result.get(1, SECONDS));
                 assertFalse(socket.isClosed());
             } finally {
                 output.resume.countDown();
@@ -183,9 +197,8 @@ class PeerChannelTest {
         }
     }
 
-    private static List<PeerConnection> targets(final PeerFlowCalls calls) {
-        final UUID replica = UUID.randomUUID();
-        return List.of(new PeerConnection(replica, UUID.randomUUID(), calls, calls::close));
+    private static OffloadResult invoke(final PeerFlowCalls calls, final long deadline) {
+        return PeerFlowCalls.prepare(PeerChannelTest::emptyContinuation, deadline).apply(calls);
     }
 
     private static byte[] readyState() {
@@ -307,12 +320,11 @@ class PeerChannelTest {
              PeerFlowCalls calls = startCalls(channel, () -> { throw new AssertionError("Peer disconnected."); },
                      ignored -> Optional.empty(), timers, new Semaphore(0))) {
             final long deadline = System.nanoTime() + SECONDS.toNanos(5);
-            final List<PeerConnection> targets = targets(calls);
-            final Future<Optional<RunResult>> first = tasks.submit(() ->
-                    PeerFlowCalls.offload(targets, PeerChannelTest::emptyContinuation, deadline, ignored -> {}));
+            final Future<OffloadResult> first = tasks.submit(() ->
+                    invoke(calls, deadline));
             assertTrue(output.flushed.tryAcquire(1, SECONDS));
-            final Future<Optional<RunResult>> second = tasks.submit(() ->
-                    PeerFlowCalls.offload(targets, PeerChannelTest::emptyContinuation, deadline, ignored -> {}));
+            final Future<OffloadResult> second = tasks.submit(() ->
+                    invoke(calls, deadline));
             assertTrue(output.flushed.tryAcquire(1, SECONDS));
             final ByteArrayInputStream requests = new ByteArrayInputStream(output.bytes.toByteArray());
             final String firstId = PeerProtocol.text(response(requests).values().get("id"));
@@ -320,11 +332,11 @@ class PeerChannelTest {
 
             assertTrue(PeerFrames.write(peer, FlowWire.encodeOutcome(secondId, secondResult), PeerFrames.MAX_DATA_BODY_BYTES));
             assertTrue(calls.receive(assertInstanceOf(PeerMessage.class, calls.read())));
-            assertEquals(Optional.of(secondResult), second.get(1, SECONDS));
+            assertEquals(new OffloadResult.Completed(secondResult), second.get(1, SECONDS));
             assertFalse(first.isDone());
             assertTrue(PeerFrames.write(peer, FlowWire.encodeOutcome(firstId, firstResult), PeerFrames.MAX_DATA_BODY_BYTES));
             assertTrue(calls.receive(assertInstanceOf(PeerMessage.class, calls.read())));
-            assertEquals(Optional.of(firstResult), first.get(1, SECONDS));
+            assertEquals(new OffloadResult.Completed(firstResult), first.get(1, SECONDS));
         }
     }
 
@@ -371,18 +383,14 @@ class PeerChannelTest {
              ExecutorService tasks = Executors.newVirtualThreadPerTaskExecutor();
              PeerFlowCalls calls = startCalls(channel, () -> { throw new AssertionError("Peer disconnected."); },
                      ignored -> Optional.empty(), timers, new Semaphore(0))) {
-            final AtomicBoolean acknowledged = new AtomicBoolean();
-            final Future<Optional<RunResult>> call = tasks.submit(() -> PeerFlowCalls.offload(
-                    targets(calls), PeerChannelTest::emptyContinuation, System.nanoTime() + SECONDS.toNanos(5),
-                    acknowledged::set));
+            final Future<OffloadResult> call = tasks.submit(() -> invoke(calls, System.nanoTime() + SECONDS.toNanos(5)));
             try {
                 assertTrue(bodyWritten.await(1, SECONDS));
                 final String invocationId = PeerProtocol.text(response(output).values().get("id"));
                 final RunResult outcome = success("received");
                 assertTrue(PeerFrames.write(peer, FlowWire.encodeOutcome(invocationId, outcome), PeerFrames.MAX_DATA_BODY_BYTES));
                 assertTrue(calls.receive(assertInstanceOf(PeerMessage.class, calls.read())));
-                assertEquals(Optional.of(outcome), call.get(1, SECONDS));
-                assertTrue(acknowledged.get());
+                assertEquals(new OffloadResult.Completed(outcome), call.get(1, SECONDS));
             } finally {
                 finishWrite.countDown();
             }
@@ -454,14 +462,13 @@ class PeerChannelTest {
                      ignored -> Optional.of(new AdmittedFlow(() -> Optional.of(result), () -> {})),
                      timers, new Semaphore(1024))) {
             final long deadline = System.nanoTime() + SECONDS.toNanos(5);
-            final List<PeerConnection> targets = targets(toStalled);
             try {
-                sources.submit(() -> PeerFlowCalls.offload(targets, PeerChannelTest::emptyContinuation, deadline, ignored -> {}));
+                sources.submit(() -> invoke(toStalled, deadline));
                 assertTrue(stalled.headerWritten.await(1, SECONDS));
                 final CompletableFuture<Thread> queued = new CompletableFuture<>();
                 sources.submit(() -> {
                     queued.complete(Thread.currentThread());
-                    return PeerFlowCalls.offload(targets, PeerChannelTest::emptyContinuation, deadline, ignored -> {});
+                    return invoke(toStalled, deadline);
                 });
                 awaitTimedWait(queued.get(1, SECONDS));
 

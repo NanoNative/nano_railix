@@ -1,4 +1,4 @@
-package dev.nanonative.railix.mesh.peer;
+package dev.nanonative.railix.mesh;
 
 import dev.nanonative.railix.core.runtime.RunResult;
 

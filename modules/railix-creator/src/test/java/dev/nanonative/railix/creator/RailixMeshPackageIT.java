@@ -1,6 +1,7 @@
 package dev.nanonative.railix.creator;
 
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
@@ -216,8 +217,13 @@ final class RailixMeshPackageIT {
     }
 
     @Test
-    void returnsALargeOffloadedReplyAndRefusesExcessWork() throws Exception {
-        withOffloadPair(pair -> {
+    void returnsALargeDeeplyNestedOffloadedReplyAndRefusesExcessWork() throws Exception {
+        // The context, HTTP Client response, and its body enclose the 61 arrays.
+        final JsonElement nested = JsonParser.parseString("[".repeat(61) + "0" + "]".repeat(61));
+        withOffloadPair(body -> {
+            body.add("nested", nested);
+            return body;
+        }, pair -> {
             // The Flow context contains three copies of the payload and fits within 1 MiB.
             final String payload = "a".repeat(320 * 1024);
             final JsonObject request = new JsonObject();
@@ -237,10 +243,14 @@ final class RailixMeshPackageIT {
             assertSingleFlowExecution(pair.client(), peer, 1, 0, 0);
             pair.release().countDown();
 
-            assertFlowResponse(local.get(5, TimeUnit.SECONDS), payload);
+            final JsonObject expected = request.deepCopy();
+            expected.add("nested", nested);
+            final HttpResponse<String> localResponse = local.get(5, TimeUnit.SECONDS);
             final HttpResponse<String> remoteResponse = offloaded.get(5, TimeUnit.SECONDS);
+            assertThat(localResponse.statusCode()).as(localResponse.body()).isEqualTo(200);
+            assertThat(json(localResponse.body())).isEqualTo(expected);
             assertThat(remoteResponse.statusCode()).as(remoteResponse.body()).isEqualTo(200);
-            assertThat(json(remoteResponse.body())).isEqualTo(request);
+            assertThat(remoteResponse.body()).isEqualTo(localResponse.body());
             assertThat(pair.arrivals()).isEmpty();
             assertSingleFlowExecution(pair.client(), pair.seedObservation(), 0, 1, 0);
             assertSingleFlowExecution(pair.client(), peer, 0, 0, 0);
@@ -293,28 +303,6 @@ final class RailixMeshPackageIT {
                 pair.release().countDown();
                 stop(third);
             }
-        });
-    }
-
-    @Test
-    void preservesTheMaximumContextDepthWhenOffloaded() throws Exception {
-        // The context, HTTP Client response, and its body enclose the 61 arrays.
-        final String nested = "[".repeat(61) + "0" + "]".repeat(61);
-        withOffloadPair(body -> {
-            body.add("nested", JsonParser.parseString(nested));
-            return body;
-        }, pair -> {
-            final CompletableFuture<HttpResponse<String>> local = pair.request(pair.seed(), "boundary");
-            assertThat(pair.arrivals().poll(5, TimeUnit.SECONDS)).isEqualTo("boundary");
-            final CompletableFuture<HttpResponse<String>> offloaded = pair.request(pair.seed(), "boundary");
-            assertThat(pair.arrivals().poll(4, TimeUnit.SECONDS)).isEqualTo("boundary");
-            pair.release().countDown();
-
-            final HttpResponse<String> localResponse = local.get(5, TimeUnit.SECONDS);
-            final HttpResponse<String> remoteResponse = offloaded.get(5, TimeUnit.SECONDS);
-            assertFlowResponse(localResponse, "boundary");
-            assertThat(remoteResponse.statusCode()).as(remoteResponse.body()).isEqualTo(200);
-            assertThat(remoteResponse.body()).isEqualTo(localResponse.body());
         });
     }
 

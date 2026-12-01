@@ -17,7 +17,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
-import java.util.regex.Pattern;
 
 final class FlowWire {
     static final String ADMISSION_NANOS = "admissionNanos";
@@ -31,7 +30,6 @@ final class FlowWire {
     private static final long MAX_ADMISSION_NANOS = TimeUnit.SECONDS.toNanos(5);
     private static final String EMPTY_BUDGET = "0000000000";
     private static final String BUDGET_PREFIX = "{\"" + ADMISSION_NANOS + "\":\"";
-    private static final Pattern BUDGET_DIGITS = Pattern.compile("[0-9]{10}");
     private static final int MAX_DATA = PeerFrames.MAX_DATA_BODY_BYTES - PeerFrames.MAX_CONTROL_BODY_BYTES;
     // The outer object takes the place of the input value when counting envelope nodes.
     private static final int INVOCATION_NODES = PeerProtocol.MAX_NODES - 2 * INVOCATION_FIELDS.size();
@@ -99,10 +97,17 @@ final class FlowWire {
 
     static long admissionNanos(final RailixValue value) {
         final String digits = PeerProtocol.text(value);
-        if (!BUDGET_DIGITS.matcher(digits).matches()) {
+        if (digits.length() != EMPTY_BUDGET.length()) {
             return -1;
         }
-        final long nanos = Long.parseLong(digits);
+        long nanos = 0;
+        for (int index = 0; index < digits.length(); index++) {
+            final int digit = digits.charAt(index) - '0';
+            if (digit < 0 || digit > 9) {
+                return -1;
+            }
+            nanos = nanos * 10 + digit;
+        }
         return nanos <= MAX_ADMISSION_NANOS ? nanos : -1;
     }
 

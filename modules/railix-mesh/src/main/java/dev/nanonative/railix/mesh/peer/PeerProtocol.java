@@ -4,6 +4,7 @@ import dev.nanonative.railix.core.value.RailixJson;
 import dev.nanonative.railix.core.value.RailixValue;
 import dev.nanonative.railix.mesh.MeshErrors;
 import dev.nanonative.railix.mesh.PeerEndpoint;
+import dev.nanonative.railix.mesh.PeerStatus;
 
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -23,8 +24,10 @@ final class PeerProtocol {
     private static final Set<String> STATE_FIELDS = Set.of(
             "type", "status", "advertisedEndpoint", "availableFlowSlots", "peerHints", "offloadFlow");
     private static final RailixValue.ArrayValue NO_PEER_HINTS = RailixValue.array(List.of());
-    private static final Set<String> PEER_STATUSES = Set.of("starting", "ready", "draining");
-    private static final Pattern UUID_TEXT = Pattern.compile("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}");
+    private static final Map<String, PeerStatus.Phase> PEER_PHASES = Map.of(
+            PeerStatus.Phase.STARTING.label(), PeerStatus.Phase.STARTING,
+            PeerStatus.Phase.READY.label(), PeerStatus.Phase.READY,
+            PeerStatus.Phase.DRAINING.label(), PeerStatus.Phase.DRAINING);
     private static final Pattern FLOW_ID = Pattern.compile("[a-z][a-z0-9-]{0,63}");
     private static final BigDecimal MAX_INTEGER = BigDecimal.valueOf(Integer.MAX_VALUE);
     private static final int LIMIT = PeerFrames.MAX_CONTROL_BODY_BYTES;
@@ -79,13 +82,23 @@ final class PeerProtocol {
         final Map<String, RailixValue> fields = state.values();
         return fields.keySet().equals(STATE_FIELDS)
                 && "state".equals(text(fields.get("type")))
-                && PEER_STATUSES.contains(text(fields.get("status")))
+                && PEER_PHASES.containsKey(text(fields.get("status")))
                 && PeerEndpoint.isValid(fields.get("advertisedEndpoint"))
                 && fields.get("availableFlowSlots") instanceof RailixValue.NumberValue slots
                 && isNonNegativeInt(slots)
                 && (fields.get("offloadFlow") instanceof RailixValue.NullValue
                         || FLOW_ID.matcher(text(fields.get("offloadFlow"))).matches())
                 && NO_PEER_HINTS.equals(fields.get("peerHints"));
+    }
+
+    /** Converts a validated state frame for publication outside the wire protocol. */
+    static PeerStatus peerStatus(final UUID incarnationId, final RailixValue.ObjectValue state) {
+        final Map<String, RailixValue> fields = state.values();
+        final RailixValue.NumberValue slots = (RailixValue.NumberValue) fields.get("availableFlowSlots");
+        final Optional<String> flow = fields.get("offloadFlow") instanceof RailixValue.StringValue name
+                ? Optional.of(name.value()) : Optional.empty();
+        return new PeerStatus(incarnationId, PEER_PHASES.get(text(fields.get("status"))),
+                PeerEndpoint.read(fields.get("advertisedEndpoint")).orElseThrow(), slots.value().intValue(), flow);
     }
 
     static boolean sameAdvertisement(final RailixValue.ObjectValue state, final RailixValue.ObjectValue published) {
@@ -133,7 +146,21 @@ final class PeerProtocol {
     }
 
     static boolean uuid(final RailixValue value) {
-        return UUID_TEXT.matcher(text(value)).matches();
+        final String id = text(value);
+        if (id.length() != 36) {
+            return false;
+        }
+        for (int index = 0; index < id.length(); index++) {
+            final char character = id.charAt(index);
+            final boolean valid = switch (index) {
+                case 8, 13, 18, 23 -> character == '-';
+                default -> (character >= '0' && character <= '9') || (character >= 'a' && character <= 'f');
+            };
+            if (!valid) {
+                return false;
+            }
+        }
+        return true;
     }
 
     static boolean isNonNegativeInt(final RailixValue.NumberValue number) {

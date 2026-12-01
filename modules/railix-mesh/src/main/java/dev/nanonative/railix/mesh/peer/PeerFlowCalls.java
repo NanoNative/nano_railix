@@ -1,14 +1,13 @@
 package dev.nanonative.railix.mesh.peer;
 
 import dev.nanonative.railix.core.project.FlowContinuation;
-import dev.nanonative.railix.core.runtime.RunFailure;
 import dev.nanonative.railix.core.runtime.RunResult;
 import dev.nanonative.railix.core.value.RailixJson;
 import dev.nanonative.railix.core.value.RailixValue;
-import dev.nanonative.railix.mesh.MeshErrors;
+import dev.nanonative.railix.mesh.AdmittedFlow;
+import dev.nanonative.railix.mesh.OffloadResult;
 
 import java.io.IOException;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -21,13 +20,15 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
+import static dev.nanonative.railix.mesh.OffloadResult.Incomplete.CANCELLED;
+import static dev.nanonative.railix.mesh.OffloadResult.Incomplete.NOT_ADMITTED;
+import static dev.nanonative.railix.mesh.OffloadResult.Incomplete.UNCERTAIN;
+
 /** Correlates calls on one authenticated peer channel. The session reader owns incoming frames. */
 public final class PeerFlowCalls implements AutoCloseable {
-    private static final int MAX_OFFLOAD_ATTEMPTS = 3;
     private static final int MAX_INVOCATION_WRITES = 2;
     private static final int MAX_PENDING_REPLIES = 2;
     private static final int MAX_PENDING_REFUSALS = 12;
@@ -64,38 +65,23 @@ public final class PeerFlowCalls implements AutoCloseable {
     }
 
     /**
-     * Tries eligible peers in order within one ingress deadline.
-     * @param targets ready peers selected by placement
+     * Binds one invocation to an ingress deadline, allowing sequential attempts after known non-admission.
      * @param continuation captures the input once a writer buffer is available
      * @param deadline absolute deadline on the local monotonic clock
-     * @param recordOffload receives true for a peer outcome or false for uncertain completion after possible delivery
-     * @return the terminal result, or empty if no attempt admitted the Flow
+     * @return an operation that tries the invocation on one selected peer
      */
-    public static Optional<RunResult> offload(final List<PeerConnection> targets,
-                                              final Supplier<FlowContinuation> continuation, final long deadline,
-                                              final Consumer<Boolean> recordOffload) {
-        if (targets.isEmpty()) {
-            return Optional.empty();
-        }
+    public static Function<PeerFlowCalls, OffloadResult> prepare(final Supplier<FlowContinuation> continuation,
+                                                               final long deadline) {
         final InvocationFrame invocation = new InvocationFrame(continuation);
-        for (int index = 0; index < Math.min(MAX_OFFLOAD_ATTEMPTS, targets.size()); index++) {
-            final Reply reply = targets.get(index).flows().call(invocation, deadline);
-            if (reply.offloaded()) {
-                recordOffload.accept(reply != Reply.UNCERTAIN);
-            }
-            if (reply.result().isPresent() || deadline - System.nanoTime() <= 0) {
-                return reply.result();
-            }
-        }
-        return Optional.empty();
+        return calls -> calls.call(invocation, deadline);
     }
 
-    private Reply call(final InvocationFrame invocation, final long deadline) {
+    private OffloadResult call(final InvocationFrame invocation, final long deadline) {
         if (Thread.currentThread().isInterrupted()) {
-            return Reply.CANCELLED;
+            return CANCELLED;
         }
         if (closed || !invocationWrites.tryAcquire()) {
-            return Thread.currentThread().isInterrupted() ? Reply.CANCELLED : Reply.NOT_ADMITTED;
+            return Thread.currentThread().isInterrupted() ? CANCELLED : NOT_ADMITTED;
         }
         boolean queued = false;
         OutgoingCall call = null;
@@ -105,7 +91,7 @@ public final class PeerFlowCalls implements AutoCloseable {
             if (queued) {
                 return awaitReply(call);
             }
-            return Thread.currentThread().isInterrupted() ? Reply.CANCELLED : Reply.NOT_ADMITTED;
+            return Thread.currentThread().isInterrupted() ? CANCELLED : NOT_ADMITTED;
         } finally {
             if (call != null) {
                 outgoing.remove(invocation.id, call);
@@ -116,22 +102,22 @@ public final class PeerFlowCalls implements AutoCloseable {
         }
     }
 
-    private Reply awaitReply(final OutgoingCall call) {
+    private OffloadResult awaitReply(final OutgoingCall call) {
         final long deadline = call.deadline;
         try {
-            final Reply reply = call.reply.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
-            if (reply == Reply.NOT_ADMITTED) {
+            final OffloadResult reply = call.reply.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+            if (reply == NOT_ADMITTED) {
                 // Only a retry needs the previous writer to release the shared frame.
                 call.written.await(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
             }
             return reply;
         } catch (final ExecutionException failure) {
-            return Reply.UNCERTAIN;
+            return UNCERTAIN;
         } catch (final InterruptedException stopped) {
             Thread.currentThread().interrupt();
-            return abandonInvocation(call, Reply.CANCELLED);
+            return abandonInvocation(call, CANCELLED);
         } catch (final TimeoutException expired) {
-            return abandonInvocation(call, Reply.NOT_ADMITTED);
+            return abandonInvocation(call, NOT_ADMITTED);
         }
     }
 
@@ -153,16 +139,16 @@ public final class PeerFlowCalls implements AutoCloseable {
     private void completeInvocationWrite(final OutgoingCall call, final PeerWrite.Status status) {
         invocationWrites.release();
         switch (status) {
-            case SKIPPED -> call.reply.complete(Reply.NOT_ADMITTED);
-            case FAILED -> call.abandon(Reply.NOT_ADMITTED);
+            case SKIPPED -> call.reply.complete(NOT_ADMITTED);
+            case FAILED -> call.abandon(NOT_ADMITTED);
             case WRITTEN -> { }
         }
         call.written.countDown();
     }
 
-    private Reply abandonInvocation(final OutgoingCall call, final Reply unsent) {
-        final Reply reply = call.abandon(unsent);
-        if (reply == Reply.NOT_ADMITTED || reply == Reply.CANCELLED) {
+    private OffloadResult abandonInvocation(final OutgoingCall call, final OffloadResult unsent) {
+        final OffloadResult reply = call.abandon(unsent);
+        if (reply == NOT_ADMITTED || reply == CANCELLED) {
             writer.remove(call.write);
         }
         return reply;
@@ -323,14 +309,14 @@ public final class PeerFlowCalls implements AutoCloseable {
         if (result.isEmpty()) {
             return false;
         }
-        pending.receive(new Reply(result, true));
+        pending.receive(new OffloadResult.Completed(result.orElseThrow()));
         return true;
     }
 
     private boolean receiveRefusal(final String id) {
         final OutgoingCall pending = outgoing.get(id);
         if (pending != null) {
-            pending.receive(Reply.NOT_ADMITTED);
+            pending.receive(NOT_ADMITTED);
         }
         return true;
     }
@@ -366,14 +352,7 @@ public final class PeerFlowCalls implements AutoCloseable {
     public void close() {
         closed = true;
         writer.close();
-        outgoing.values().forEach(call -> call.abandon(Reply.NOT_ADMITTED));
-    }
-
-    private record Reply(Optional<RunResult> result, boolean offloaded) {
-        private static final Reply NOT_ADMITTED = new Reply(Optional.empty(), false);
-        private static final Reply CANCELLED = new Reply(Optional.of(new RunResult.Cancelled()), false);
-        private static final Reply UNCERTAIN = new Reply(Optional.of(new RunResult.Failed(new RunFailure(
-                MeshErrors.FLOW_UNCERTAIN, "The peer may have admitted the Flow. Its outcome is unavailable.", ""))), true);
+        outgoing.values().forEach(call -> call.abandon(NOT_ADMITTED));
     }
 
     /** The ingress prepares at most one body. A completed write releases it for the next attempt. */
@@ -398,7 +377,7 @@ public final class PeerFlowCalls implements AutoCloseable {
     /** Orders receipt of a reply and the caller's departure with the writer claiming the frame. */
     private static final class OutgoingCall {
         private final long deadline;
-        private final CompletableFuture<Reply> reply = new CompletableFuture<>();
+        private final CompletableFuture<OffloadResult> reply = new CompletableFuture<>();
         private final CountDownLatch written = new CountDownLatch(1);
         private PeerWrite write;
         private boolean abandoned;
@@ -416,15 +395,15 @@ public final class PeerFlowCalls implements AutoCloseable {
             return FlowWire.stampAdmissionBudgetInPlace(frame, deadline - System.nanoTime());
         }
 
-        private synchronized void receive(final Reply received) {
+        private synchronized void receive(final OffloadResult received) {
             if (deadline - System.nanoTime() > 0) {
                 reply.complete(received);
             }
         }
 
-        private synchronized Reply abandon(final Reply unsent) {
+        private synchronized OffloadResult abandon(final OffloadResult unsent) {
             abandoned = true;
-            final Reply fallback = writeStarted ? Reply.UNCERTAIN : unsent;
+            final OffloadResult fallback = writeStarted ? UNCERTAIN : unsent;
             // Keep the first reply if one already arrived.
             reply.complete(fallback);
             return reply.getNow(fallback);

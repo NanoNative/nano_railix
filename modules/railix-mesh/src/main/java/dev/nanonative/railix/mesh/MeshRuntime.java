@@ -2,86 +2,72 @@ package dev.nanonative.railix.mesh;
 
 import dev.nanonative.railix.core.project.FlowContinuation;
 import dev.nanonative.railix.core.project.WorkflowRuntime;
+import dev.nanonative.railix.core.runtime.RunFailure;
 import dev.nanonative.railix.core.runtime.RunResult;
 import dev.nanonative.railix.core.value.RailixValue;
-import dev.nanonative.railix.mesh.peer.AdmittedFlow;
-import dev.nanonative.railix.mesh.peer.PeerConnection;
-import dev.nanonative.railix.mesh.peer.PeerFlowCalls;
-import dev.nanonative.railix.mesh.peer.PeerSession;
+import dev.nanonative.railix.mesh.MeshTransport.PeerRef;
 
 import java.io.IOException;
-import java.net.InetSocketAddress;
-import java.net.ServerSocket;
-import java.net.Socket;
-import java.net.SocketTimeoutException;
 import java.nio.file.Path;
 import java.security.GeneralSecurityException;
 import java.time.Duration;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
 import java.util.UUID;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
-import java.util.stream.Stream;
 
-/** Owns the mesh listener and configured peer sessions for a generated application. */
+import static dev.nanonative.railix.mesh.OffloadResult.Incomplete.NOT_ADMITTED;
+
+/** Owns mesh membership, admission and Flow placement for a generated application. */
 public final class MeshRuntime implements AutoCloseable {
-    private static final long LISTEN_LOOKUP_NANOS = Duration.ofSeconds(5).toNanos();
-    private static final long JOIN_NANOS = Duration.ofSeconds(5).toNanos();
     private static final long INVOCATION_NANOS = Duration.ofSeconds(5).toNanos();
     private static final long DRAIN_NANOS = Duration.ofSeconds(30).toNanos();
     private static final int MAX_PENDING_OFFLOADS = 12;
-    // Leave room in the 16 KiB observation response for multibyte hostnames and status metadata.
-    private static final int MAX_CONNECTED_PEERS = 12;
+    private static final int MAX_OFFLOAD_ATTEMPTS = 3;
     private static final RailixValue ABSENT = RailixValue.nullValue();
-    private static final RailixValue READY = RailixValue.string("ready");
+    private static final RunResult CANCELLED = new RunResult.Cancelled();
+    private static final RunResult UNCERTAIN = new RunResult.Failed(new RunFailure(
+            MeshErrors.FLOW_UNCERTAIN, "The peer may have admitted the Flow. Its outcome is unavailable.", ""));
+
     private final MeshConfig config;
-    private final PeerSession peerSession;
+    private final MeshTransport transport;
+    // Transport callbacks can acquire the membership monitor while starting or stopping.
+    private final Object transportLifecycle = new Object();
+    private final UUID replicaId;
     private final String build;
-    private final Semaphore inboundJoin = new Semaphore(1);
-    private final Semaphore outboundJoin = new Semaphore(1, true);
     private final Semaphore pendingFlows = new Semaphore(MAX_PENDING_OFFLOADS);
-    private final BootstrapRetries bootstrap = new BootstrapRetries();
-    private final Map<UUID, ConnectionAttempt> peers = new TreeMap<>();
-    private final Map<UUID, ConnectionAttempt> reservations = new HashMap<>();
-    private final ExecutorService connections = Executors.newThreadPerTaskExecutor(
-            Thread.ofVirtual().name("railix-mesh-connection-", 0).factory());
-    private final PeerAddressResolver resolver;
-    private final ServerSocket listener;
-    private final Thread acceptor;
-    private volatile boolean closed;
-    private volatile RailixValue.ObjectValue status;
-    private volatile byte[] localStateBody;
-    private RailixValue lastRejection = ABSENT;
+    private final Map<UUID, Member> members = new TreeMap<>();
     private final Function<FlowContinuation, Optional<RunResult>> runContinuation;
+    private volatile RailixValue.ObjectValue status;
+    private volatile MeshTransport.Advertisement advertisement;
+    private RailixValue lastRejection = ABSENT;
     private int available;
+    private boolean started; // Guarded by transportLifecycle.
+    private boolean closed; // Written under both the state and lifecycle monitors.
     private boolean draining;
     private long drainDeadline;
 
-    private MeshRuntime(final MeshConfig config, final String build,
-                        final ServerSocket listener, final PeerAddressResolver resolver,
-                        final Function<FlowContinuation, Optional<RunResult>> runContinuation)
-            throws IOException, GeneralSecurityException {
+    MeshRuntime(final MeshConfig config, final String build,
+                final Function<FlowContinuation, Optional<RunResult>> runContinuation,
+                final MeshTransport.Open openTransport)
+            throws IOException, GeneralSecurityException, InterruptedException {
         this.config = config;
         this.build = build;
-        this.listener = listener;
-        this.resolver = resolver;
         this.runContinuation = runContinuation;
         available = config.flowCapacity();
-        peerSession = PeerSession.open(config.meshId(), build, config.advertised(), config.offloadFlow(),
-                config.identity().path(), config.identity().passwordFile(),
-                config.trust().path(), config.trust().passwordFile(), this::localState, this::admitRemote);
-        acceptor = Thread.ofVirtual().name("railix-mesh-listener").unstarted(this::accept);
+        final MeshTransport.Callbacks callbacks = new MeshTransport.Callbacks(this::localAdvertisement, this::admitRemote,
+                () -> acceptingPeers(this), (peer, status) -> updatePeer(this, peer, status),
+                peer -> removePeer(this, peer), reason -> rejectPeer(this, reason));
+        transport = openTransport.apply(config, build, callbacks);
+        replicaId = transport.replicaId();
         publish("starting");
     }
 
@@ -119,34 +105,20 @@ public final class MeshRuntime implements AutoCloseable {
         if (config.offloadFlow().filter(knownTrigger.negate()).isPresent()) {
             throw new IOException(MeshErrors.INVALID_OFFLOAD_FLOW);
         }
-        final PeerAddressResolver resolver = new PeerAddressResolver();
-        final ServerSocket listener = new ServerSocket();
-        try {
-            final MeshRuntime runtime = new MeshRuntime(config, logicalBuildId, listener, resolver, runContinuation);
-            final InetSocketAddress listen = resolver.resolve(config.listen(), System.nanoTime() + LISTEN_LOOKUP_NANOS)
-                    .getFirst();
-            listener.setReuseAddress(true);
-            listener.bind(listen, 1);
-            return runtime;
-        } catch (final IOException | GeneralSecurityException | InterruptedException | RuntimeException failure) {
-            try {
-                listener.close();
-            } catch (final IOException closing) {
-                failure.addSuppressed(closing);
-            }
-            throw failure;
-        }
+        return new MeshRuntime(config, logicalBuildId, runContinuation, TlsMeshTransport::open);
     }
 
     /** Starts peer processing after the application's local sources launch successfully. */
-    public synchronized void start() {
-        if (closed || draining || acceptor.getState() != Thread.State.NEW) {
-            return;
-        }
-        publish("waiting");
-        acceptor.start();
-        for (final PeerEndpoint seed : config.bootstrap()) {
-            connections.execute(() -> dial(seed));
+    public void start() {
+        synchronized (transportLifecycle) {
+            synchronized (this) {
+                if (closed || draining || started) {
+                    return;
+                }
+                publish("waiting");
+            }
+            transport.start().run();
+            started = true;
         }
     }
 
@@ -192,21 +164,47 @@ public final class MeshRuntime implements AutoCloseable {
     private RunResult offload(final String trigger, final int outcome, final Supplier<RailixValue.ObjectValue> input,
                               final Consumer<Boolean> recordOffload) {
         final long deadline = System.nanoTime() + INVOCATION_NANOS;
-        final List<PeerConnection> targets = rankEligiblePeers(trigger);
-        return PeerFlowCalls.offload(targets, () -> new FlowContinuation(trigger, outcome, input.get()), deadline, recordOffload)
-                .orElseGet(() -> WorkflowRuntime.sourceUnavailable(trigger));
+        final OffloadResult result = tryOffload(transport, rankEligiblePeers(trigger),
+                () -> new FlowContinuation(trigger, outcome, input.get()), deadline);
+        return switch (result) {
+            case OffloadResult.Completed completed -> {
+                recordOffload.accept(true);
+                yield completed.result();
+            }
+            case OffloadResult.Incomplete.NOT_ADMITTED -> WorkflowRuntime.sourceUnavailable(trigger);
+            case OffloadResult.Incomplete.CANCELLED -> CANCELLED;
+            case OffloadResult.Incomplete.UNCERTAIN -> {
+                recordOffload.accept(false);
+                yield UNCERTAIN;
+            }
+        };
     }
 
-    private synchronized List<PeerConnection> rankEligiblePeers(final String trigger) {
+    private static OffloadResult tryOffload(final MeshTransport transport, final List<PeerRef> targets,
+                                            final Supplier<FlowContinuation> continuation, final long deadline) {
+        if (targets.isEmpty()) {
+            return NOT_ADMITTED;
+        }
+        final Function<PeerRef, OffloadResult> attempt = transport.prepareOffload().apply(continuation, deadline);
+        for (final PeerRef peer : targets) {
+            final OffloadResult result = attempt.apply(peer);
+            if (result != NOT_ADMITTED || deadline - System.nanoTime() <= 0) {
+                return result;
+            }
+        }
+        return NOT_ADMITTED;
+    }
+
+    private synchronized List<PeerRef> rankEligiblePeers(final String trigger) {
         if (draining || closed) {
             return List.of();
         }
-        final RailixValue.StringValue flow = RailixValue.string(trigger);
-        return peers.values().stream()
-                .filter(attempt -> READY.equals(attempt.state.values().get("status")))
-                .filter(attempt -> flow.equals(attempt.state.values().get("offloadFlow")))
-                .sorted(Comparator.comparingInt(ConnectionAttempt::advertisedSlots).reversed())
-                .map(attempt -> attempt.peer)
+        return members.values().stream()
+                .filter(member -> member.status().phase() == PeerStatus.Phase.READY)
+                .filter(member -> member.status().offloadFlow().filter(trigger::equals).isPresent())
+                .sorted(Comparator.comparingInt((Member member) -> member.status().availableFlowSlots()).reversed())
+                .limit(MAX_OFFLOAD_ATTEMPTS)
+                .map(Member::peer)
                 .toList();
     }
 
@@ -227,14 +225,14 @@ public final class MeshRuntime implements AutoCloseable {
             return false;
         }
         available--;
-        localStateBody = null;
+        advertisement = null;
         return true;
     }
 
     private synchronized void releaseFlow() {
         available++;
         if (!draining && !closed) {
-            localStateBody = null;
+            advertisement = null;
         }
         if (draining) {
             notifyAll();
@@ -248,333 +246,122 @@ public final class MeshRuntime implements AutoCloseable {
         }
         draining = true;
         drainDeadline = System.nanoTime() + DRAIN_NANOS;
-        localStateBody = null;
+        advertisement = null;
         publish("draining");
     }
 
-    private byte[] localState() {
-        final byte[] cached = localStateBody;
+    private MeshTransport.Advertisement localAdvertisement() {
+        final MeshTransport.Advertisement cached = advertisement;
         if (cached != null) {
             return cached;
         }
-        final boolean wasDraining;
-        final int slots;
         synchronized (this) {
-            wasDraining = draining;
-            slots = wasDraining ? 0 : available;
-        }
-
-        final byte[] encoded = peerSession.encodeState(wasDraining ? "draining" : "ready", slots);
-        synchronized (this) {
-            // A Flow or drain can change the advertisement while we encode it.
-            if (draining == wasDraining && (wasDraining || available == slots)) {
-                localStateBody = encoded;
+            if (advertisement == null) {
+                advertisement = new MeshTransport.Advertisement(draining, draining ? 0 : available);
             }
+            return advertisement;
         }
-        return encoded;
     }
 
-    /** Releases the listener and interrupts peer I/O and bootstrap waits on application shutdown. */
+    /** Waits for drain when requested and closes the peer transport. */
     @Override
     public void close() {
-        try {
-            awaitDrain();
-        } catch (final InterruptedException stopped) {
-            Thread.currentThread().interrupt();
-        }
-        final List<PeerConnection> closing;
-        synchronized (this) {
+        synchronized (transportLifecycle) {
             if (closed) {
                 return;
             }
-            closed = true;
-            closing = Stream.concat(peers.values().stream(), reservations.values().stream())
-                    .map(attempt -> attempt.peer)
-                    .toList();
-            peers.clear();
-            reservations.clear();
-            publish("draining");
-            notifyAll();
+            try (transport) {
+                try {
+                    awaitDrain();
+                } catch (final InterruptedException stopped) {
+                    Thread.currentThread().interrupt();
+                } finally {
+                    synchronized (this) {
+                        closed = true;
+                        members.clear();
+                        publish("draining");
+                    }
+                }
+            }
         }
-        acceptor.interrupt();
-        connections.shutdownNow();
-        closing.forEach(PeerConnection::close);
-        peerSession.close();
-        try {
-            listener.close();
-        } catch (final IOException ignored) {
-            // The acceptor has already been interrupted.
-        }
-    }
-
-    private List<PeerConnection> peerConnections() {
-        return peers.values().stream().map(attempt -> attempt.peer).toList();
     }
 
     private void awaitDrain() throws InterruptedException {
-        final List<PeerConnection> drainingPeers;
         final long deadline;
         synchronized (this) {
-            while (!closed && draining && available < config.flowCapacity()) {
+            if (!draining) {
+                return;
+            }
+            while (available < config.flowCapacity()) {
                 final long remaining = drainDeadline - System.nanoTime();
                 if (remaining <= 0) {
                     break;
                 }
                 TimeUnit.NANOSECONDS.timedWait(this, remaining);
             }
-            if (closed || !draining) {
-                return;
-            }
-            drainingPeers = peerConnections();
             deadline = drainDeadline;
         }
-        for (final PeerConnection peer : drainingPeers) {
-            if (!peer.flows().awaitReplies(deadline)) {
-                return;
-            }
-        }
-    }
-
-    private void accept() {
-        try {
-            while (!closed) {
-                final Socket transport = listener.accept();
-                if (!accept(transport, System.nanoTime() + JOIN_NANOS)) {
-                    transport.close();
-                }
-            }
-        } catch (final IOException failure) {
-            rejectWhileIdle(MeshErrors.LISTENER_UNAVAILABLE);
-        }
-    }
-
-    private synchronized boolean accept(final Socket transport, final long deadline) {
-        if (closed || !inboundJoin.tryAcquire()) {
-            return false;
-        }
-        connections.execute(() -> {
-            try (ConnectionAttempt attempt = new ConnectionAttempt(inboundJoin)) {
-                attempt.heartbeatReceived = peerSession.accept(
-                        transport, deadline, attempt::identify, attempt::reserve, attempt::update, this::reject);
-            } catch (final InterruptedException stopped) {
-                Thread.currentThread().interrupt();
-            }
-        });
-        return true;
-    }
-
-    private void dial(final PeerEndpoint seed) {
-        final BootstrapRetries.Backoff lookupBackoff = new BootstrapRetries.Backoff();
-        List<BootstrapRetries.Target> targets = List.of();
-        try {
-            while (!closed) {
-                final long deadline = System.nanoTime() + JOIN_NANOS;
-                final List<InetSocketAddress> addresses = resolveSeed(seed, deadline);
-                if (addresses.isEmpty()) {
-                    Thread.sleep(lookupBackoff.nextDelayMillis());
-                    continue;
-                }
-                lookupBackoff.reset();
-                targets = bootstrap.replace(targets, addresses);
-                connect(targets, deadline);
-                if (!closed) {
-                    bootstrap.awaitRetry(targets);
-                }
-            }
-        } catch (final InterruptedException stopped) {
-            Thread.currentThread().interrupt();
-        } finally {
-            bootstrap.replace(targets, List.of());
-        }
-    }
-
-    private List<InetSocketAddress> resolveSeed(final PeerEndpoint seed, final long deadline) throws InterruptedException {
-        try {
-            return resolver.resolve(seed, deadline);
-        } catch (final SocketTimeoutException expired) {
-            rejectWhileIdle(MeshErrors.JOIN_TIMEOUT);
-        } catch (final IOException failure) {
-            rejectWhileIdle(MeshErrors.PEER_UNAVAILABLE);
-        }
-        return List.of();
-    }
-
-    private void connect(final List<BootstrapRetries.Target> targets, final long deadline) throws InterruptedException {
-        for (int index = 0; index < targets.size() && !closed; index++) {
-            final BootstrapRetries.Target target = targets.get(index);
-            final int addressesLeft = targets.size() - index;
-            if (tryAddress(target, deadline, addressesLeft)) {
-                return;
-            }
-        }
-    }
-
-    /** @return whether the dial outcome or join deadline ends this address scan */
-    private boolean tryAddress(final BootstrapRetries.Target target, final long deadline, final int addressesLeft)
-            throws InterruptedException {
-        if (!bootstrap.tryStart(target)) {
-            return false;
-        }
-        try {
-            final long remaining = deadline - System.nanoTime();
-            if (remaining <= 0 || !outboundJoin.tryAcquire(remaining, TimeUnit.NANOSECONDS)) {
-                rejectWhileIdle(MeshErrors.JOIN_TIMEOUT);
-                return true;
-            }
-            final ConnectionAttempt attempt = new ConnectionAttempt(outboundJoin);
-            ConnectionAttempt retained;
-            try (attempt) {
-                // The winning socket can join during the losing dial's backoff.
-                retained = retainedConnection(target.replicaId());
-                if (retained == null) {
-                    // Leave time for the other addresses and carry unused time forward.
-                    final long started = System.nanoTime();
-                    final long budget = deadline - started;
-                    if (budget <= 0) {
-                        rejectWhileIdle(MeshErrors.JOIN_TIMEOUT);
-                        return true;
-                    }
-                    final long attemptDeadline = started + Math.max(1, budget / addressesLeft);
-                    attempt.heartbeatReceived = peerSession.dial(target.address(), attemptDeadline, connection -> {
-                        attempt.identify(connection);
-                        bootstrap.identify(target, connection.replicaId());
-                    }, attempt::reserve, attempt::update, this::reject);
-                }
-            }
-            if (attempt.peer != null) {
-                retained = retainedConnection(attempt.peer.replicaId());
-            }
-            if (retained == null) {
-                return attempt.heartbeatReceived;
-            }
-            final boolean retainedJoined = awaitDisconnection(retained);
-            return retainedJoined || attempt.heartbeatReceived;
-        } finally {
-            bootstrap.finish(target);
-        }
-    }
-
-    private synchronized ConnectionAttempt retainedConnection(final UUID replica) {
-        return replica == null ? null : connectionFor(replica);
-    }
-
-    /** Waits until the replica disconnects. Returns whether the retained connection joined and the mesh is still open. */
-    private synchronized boolean awaitDisconnection(final ConnectionAttempt retained) throws InterruptedException {
-        final UUID replica = retained.peer.replicaId();
-        while (!closed && connectionFor(replica) != null) {
-            wait();
-        }
-        return !closed && retained.hasJoined();
-    }
-
-    private ConnectionAttempt connectionFor(final UUID replica) {
-        return peers.getOrDefault(replica, reservations.get(replica));
-    }
-
-    private synchronized void reject(final String reason) {
-        if (!closed) {
-            lastRejection = RailixValue.string(reason);
-            publish(peers.isEmpty() ? "rejected" : "joined");
-        }
-    }
-
-    private synchronized void rejectWhileIdle(final String reason) {
-        if (peers.isEmpty()) {
-            reject(reason);
+        if (started) {
+            transport.awaitReplies().accept(deadline);
         }
     }
 
     private void publish(final String phase) {
-        final List<RailixValue> observed = peers.values().stream().<RailixValue>map(attempt -> attempt.state).toList();
+        final List<RailixValue> observed = members.values().stream().<RailixValue>map(Member::observation).toList();
         status = RailixValue.object(Map.of(
                 "status", RailixValue.string(draining ? "draining" : phase),
                 "logicalBuildId", RailixValue.string(build),
-                "replicaId", RailixValue.string(peerSession.replicaId().toString()),
+                "replicaId", RailixValue.string(replicaId.toString()),
                 "peers", RailixValue.array(observed),
                 "rejection", lastRejection
         ));
     }
 
-    private final class ConnectionAttempt implements AutoCloseable {
-        private final Semaphore permit;
-        private PeerConnection peer;
-        private RailixValue.ObjectValue state;
-        private boolean heartbeatReceived;
+    private record Member(PeerRef peer, PeerStatus status, RailixValue.ObjectValue observation) {}
 
-        private ConnectionAttempt(final Semaphore permit) {
-            this.permit = permit;
+    private static RailixValue.ObjectValue observePeer(final PeerRef peer, final PeerStatus status) {
+        return RailixValue.object(Map.of(
+                "replicaId", RailixValue.string(peer.replicaId().toString()),
+                "incarnationId", RailixValue.string(status.incarnationId().toString()),
+                "status", RailixValue.string(status.phase().label()),
+                "advertisedEndpoint", status.advertisedEndpoint().value(),
+                "availableFlowSlots", RailixValue.number(status.availableFlowSlots()),
+                "offloadFlow", status.offloadFlow().<RailixValue>map(RailixValue::string).orElse(ABSENT)
+        ));
+    }
+
+    private static boolean acceptingPeers(final MeshRuntime mesh) {
+        synchronized (mesh) {
+            return !mesh.closed && !mesh.draining;
         }
+    }
 
-        private int advertisedSlots() {
-            final RailixValue.NumberValue slots = (RailixValue.NumberValue) state.values().get("availableFlowSlots");
-            return slots.value().intValue();
+    private static boolean updatePeer(final MeshRuntime mesh, final PeerRef peer, final PeerStatus status) {
+        synchronized (mesh) {
+            if (mesh.closed) {
+                return false;
+            }
+            mesh.members.put(peer.replicaId(), new Member(peer, status, observePeer(peer, status)));
+            mesh.publish("joined");
+            return true;
         }
+    }
 
-        private boolean hasJoined() {
-            return state != null;
-        }
-
-        private void identify(final PeerConnection connection) {
-            // A losing dial still needs the peer ID to wait for the retained connection.
-            peer = connection;
-        }
-
-        private boolean reserve() {
-            synchronized (MeshRuntime.this) {
-                if (closed || draining) {
-                    return false;
-                }
-                final UUID replica = peer.replicaId();
-                final ConnectionAttempt current = connectionFor(replica);
-                if (current != null) {
-                    if (!peer.incarnationId().equals(current.peer.incarnationId())) {
-                        reject(MeshErrors.REPLICA_ALREADY_CONNECTED);
-                    }
-                    return false;
-                }
-                if (peers.size() + reservations.size() >= MAX_CONNECTED_PEERS) {
-                    reject(MeshErrors.PEER_LIMIT_REACHED);
-                    return false;
-                }
-                reservations.put(replica, this);
-                return true;
+    private static void removePeer(final MeshRuntime mesh, final PeerRef peer) {
+        synchronized (mesh) {
+            final Member member = mesh.members.get(peer.replicaId());
+            if (member != null && member.peer().equals(peer)) {
+                mesh.members.remove(peer.replicaId());
+                mesh.publish(mesh.members.isEmpty() ? "waiting" : "joined");
             }
         }
+    }
 
-        private boolean update(final RailixValue.ObjectValue advertised) {
-            synchronized (MeshRuntime.this) {
-                if (closed) {
-                    return false;
-                }
-                if (!hasJoined()) {
-                    final UUID replica = peer.replicaId();
-                    reservations.remove(replica, this);
-                    peers.put(replica, this);
-                    permit.release();
-                }
-                state = advertised;
-                publish("joined");
-                return true;
-            }
-        }
-
-        @Override
-        public void close() {
-            synchronized (MeshRuntime.this) {
-                if (!hasJoined()) {
-                    permit.release();
-                    if (peer != null && reservations.remove(peer.replicaId(), this)) {
-                        MeshRuntime.this.notifyAll();
-                    }
-                    return;
-                }
-                if (peers.remove(peer.replicaId(), this)) {
-                    if (heartbeatReceived) {
-                        bootstrap.healthySessionEnded(peer.replicaId());
-                    }
-                    publish(peers.isEmpty() ? "waiting" : "joined");
-                    MeshRuntime.this.notifyAll();
-                }
+    private static void rejectPeer(final MeshRuntime mesh, final String reason) {
+        synchronized (mesh) {
+            if (!mesh.closed) {
+                mesh.lastRejection = RailixValue.string(reason);
+                mesh.publish(mesh.members.isEmpty() ? "rejected" : "joined");
             }
         }
     }
