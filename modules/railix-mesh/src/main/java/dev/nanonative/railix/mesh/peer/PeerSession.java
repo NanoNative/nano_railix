@@ -188,8 +188,8 @@ public final class PeerSession implements AutoCloseable {
             final PeerConnection peer = new PeerConnection(replica, peerIncarnation, flows, disconnect);
             onAuthenticated.accept(peer);
             final boolean choosesConnection = tls.replicaId().toString().compareTo(replica.toString()) < 0;
-            final Optional<RailixValue.ObjectValue> peerState = exchangeInitialState(
-                    connection.channel(), choosesConnection, reserve, expires, onRejected);
+            final Optional<PeerStatus> peerState = exchangeInitialState(
+                    connection.channel(), peerIncarnation, choosesConnection, reserve, expires, onRejected);
             if (peerState.isEmpty()) {
                 return false;
             }
@@ -197,7 +197,7 @@ public final class PeerSession implements AutoCloseable {
                 onRejected.accept(MeshErrors.JOIN_TIMEOUT);
                 return false;
             }
-            final PeerStatus initialStatus = PeerProtocol.peerStatus(peer.incarnationId(), peerState.orElseThrow());
+            final PeerStatus initialStatus = peerState.orElseThrow();
             flows.startWriter();
             joined = onState.test(initialStatus);
             if (!joined) {
@@ -239,19 +239,20 @@ public final class PeerSession implements AutoCloseable {
         return opening;
     }
 
-    private Optional<RailixValue.ObjectValue> exchangeInitialState(final PeerChannel channel, final boolean choosesConnection,
-            final BooleanSupplier reserve, final AtomicLong expires, final Consumer<String> onRejected)
+    private Optional<PeerStatus> exchangeInitialState(final PeerChannel channel, final UUID peerIncarnation,
+            final boolean choosesConnection, final BooleanSupplier reserve, final AtomicLong expires,
+            final Consumer<String> onRejected)
             throws IOException, InterruptedException {
         if (choosesConnection) {
             if (!reserve.getAsBoolean()) {
                 return Optional.empty();
             }
             PeerProtocol.write(channel, localState());
-            return readInitialState(channel, expires, onRejected);
+            return readInitialState(channel, peerIncarnation, expires, onRejected);
         }
 
         // Wait for the choosing replica's state before reserving or replying on this socket.
-        final Optional<RailixValue.ObjectValue> proposal = readInitialState(channel, expires, onRejected);
+        final Optional<PeerStatus> proposal = readInitialState(channel, peerIncarnation, expires, onRejected);
         if (proposal.isEmpty() || !reserve.getAsBoolean()) {
             return Optional.empty();
         }
@@ -259,8 +260,8 @@ public final class PeerSession implements AutoCloseable {
         return proposal;
     }
 
-    private static Optional<RailixValue.ObjectValue> readInitialState(final PeerChannel channel, final AtomicLong expires,
-            final Consumer<String> onRejected) throws IOException, InterruptedException {
+    private static Optional<PeerStatus> readInitialState(final PeerChannel channel, final UUID peerIncarnation,
+            final AtomicLong expires, final Consumer<String> onRejected) throws IOException, InterruptedException {
         final FrameRead frame = channel.read(PeerFrames.MAX_CONTROL_BODY_BYTES, byte[]::new);
         if (expires.get() == 0) {
             onRejected.accept(MeshErrors.JOIN_TIMEOUT);
@@ -269,8 +270,9 @@ public final class PeerSession implements AutoCloseable {
         if (frame == FrameReadStatus.END_OF_STREAM) {
             return Optional.empty();
         }
-        final Optional<RailixValue.ObjectValue> peerState = frame instanceof FrameBody body
-                ? PeerProtocol.decode(body).filter(PeerProtocol::validState) : Optional.empty();
+        final Optional<PeerStatus> peerState = frame instanceof FrameBody body
+                ? PeerProtocol.decode(body).flatMap(state -> PeerProtocol.readState(state, peerIncarnation))
+                : Optional.empty();
         if (peerState.isEmpty()) {
             onRejected.accept(MeshErrors.INVALID_STATE);
         }

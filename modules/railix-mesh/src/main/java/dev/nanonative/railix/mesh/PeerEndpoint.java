@@ -44,16 +44,6 @@ public record PeerEndpoint(String host, int port) {
         return Optional.of(new PeerEndpoint(host, port.getAsInt()));
     }
 
-    /**
-     * @param value an endpoint object with host and port fields
-     * @return whether the value describes a valid endpoint
-     */
-    public static boolean isValid(final RailixValue value) {
-        final Map<String, RailixValue> fields = endpointFields(value);
-        final String host = hostname(fields);
-        return !normalizeHost(host).isEmpty() && port(fields).isPresent();
-    }
-
     private static Map<String, RailixValue> endpointFields(final RailixValue value) {
         if (value instanceof RailixValue.ObjectValue endpoint && endpoint.values().keySet().equals(FIELDS)) {
             return endpoint.values();

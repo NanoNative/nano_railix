@@ -160,8 +160,7 @@ class PeerTlsTest {
                      ignored -> Optional.empty()).orElseThrow()) {
             ingress.start();
             try (PeerTlsConnection original = client.dial(address, deadline())) {
-                exchangeClientHello(original.channel(), build, incarnation);
-                assertTrue(PeerProtocol.read(original.channel()).filter(PeerProtocol::validState).isPresent());
+                receiveProposal(original.channel(), build, incarnation);
                 PeerProtocol.write(original.channel(), PeerProtocol.state(new PeerEndpoint("127.0.0.1", 7401),
                         1, "ready", RailixValue.string("http")));
                 awaitObservedPeer(ingress);
@@ -198,10 +197,17 @@ class PeerTlsTest {
         }
     }
 
-    private static void exchangeClientHello(final PeerChannel channel, final String build, final UUID incarnation)
+    private static UUID exchangeClientHello(final PeerChannel channel, final String build, final UUID incarnation)
             throws IOException, InterruptedException {
-        assertEquals(RailixValue.string("hello.v1"), PeerProtocol.read(channel).orElseThrow().values().get("type"));
+        final UUID peerIncarnation = readPeerIncarnation(channel);
         PeerProtocol.write(channel, PeerProtocol.hello(build, MESH_ID, CLIENT_ID, incarnation));
+        return peerIncarnation;
+    }
+
+    private static UUID readPeerIncarnation(final PeerChannel channel) throws IOException, InterruptedException {
+        final var fields = PeerProtocol.read(channel).orElseThrow().values();
+        assertEquals(RailixValue.string("hello.v1"), fields.get("type"));
+        return UUID.fromString(PeerProtocol.text(fields.get("incarnationId")));
     }
 
     private static RailixValue.ObjectValue awaitObservedPeer(final MeshRuntime runtime) throws InterruptedException {
@@ -289,7 +295,7 @@ class PeerTlsTest {
                     final long disconnectedAt;
                     try (PeerTlsConnection retained = server.dial(address, deadline())) {
                         final PeerChannel channel = retained.channel();
-                        PeerProtocol.read(channel).orElseThrow();
+                        final UUID peerIncarnation = readPeerIncarnation(channel);
                         PeerProtocol.write(channel, hello);
                         if (loserClosesBeforeConfirmation) {
                             losing.close();
@@ -297,7 +303,7 @@ class PeerTlsTest {
                             Thread.sleep(Duration.ofMillis(250));
                         }
                         PeerProtocol.write(channel, PeerProtocol.state(seed, 2, "ready", RailixValue.nullValue()));
-                        assertTrue(PeerProtocol.read(channel).filter(PeerProtocol::validState).isPresent());
+                        assertInitialState(channel, peerIncarnation);
                         awaitObservedPeer(runtime);
                         if (!loserClosesBeforeConfirmation) {
                             losing.close();
@@ -337,8 +343,13 @@ class PeerTlsTest {
 
     private static void receiveProposal(final PeerChannel channel, final String build, final UUID incarnation)
             throws IOException, InterruptedException {
-        exchangeClientHello(channel, build, incarnation);
-        assertTrue(PeerProtocol.read(channel).filter(PeerProtocol::validState).isPresent());
+        final UUID peerIncarnation = exchangeClientHello(channel, build, incarnation);
+        assertInitialState(channel, peerIncarnation);
+    }
+
+    private static void assertInitialState(final PeerChannel channel, final UUID peerIncarnation)
+            throws IOException, InterruptedException {
+        assertTrue(PeerProtocol.read(channel).flatMap(state -> PeerProtocol.readState(state, peerIncarnation)).isPresent());
     }
 
     @ParameterizedTest
@@ -383,8 +394,9 @@ class PeerTlsTest {
             runtime.start();
             final PeerEndpoint firstEndpoint = new PeerEndpoint("127.0.0.1", 7401);
             final RailixValue.StringValue firstFlow = RailixValue.string("http");
+            final UUID firstIncarnation = UUID.randomUUID();
             try (PeerTlsConnection peer = client.dial(address, deadline())) {
-                receiveProposal(peer.channel(), build, UUID.randomUUID());
+                receiveProposal(peer.channel(), build, firstIncarnation);
                 PeerProtocol.write(peer.channel(), PeerProtocol.state(firstEndpoint, 0, "starting", firstFlow));
                 assertEquals(RailixValue.string("starting"), awaitObservedPeer(runtime).values().get("status"));
                 PeerProtocol.write(peer.channel(), PeerProtocol.heartbeat("ready", 2));
@@ -393,6 +405,7 @@ class PeerTlsTest {
                 assertEquals(RailixValue.string("ready"), ready.values().get("status"));
                 assertEquals(firstEndpoint.value(), ready.values().get("advertisedEndpoint"));
                 assertEquals(firstFlow, ready.values().get("offloadFlow"));
+                assertEquals(RailixValue.string(firstIncarnation.toString()), ready.values().get("incarnationId"));
 
                 PeerProtocol.write(peer.channel(), """
                         {"type":"heartbeat","status":"ready","availableFlowSlots":2,"offloadFlow":"different"}
@@ -402,12 +415,14 @@ class PeerTlsTest {
 
             final PeerEndpoint newEndpoint = new PeerEndpoint("127.0.0.1", 7402);
             final RailixValue.StringValue newFlow = RailixValue.string("different");
+            final UUID newIncarnation = UUID.randomUUID();
             try (PeerTlsConnection peer = client.dial(address, deadline())) {
-                receiveProposal(peer.channel(), build, UUID.randomUUID());
+                receiveProposal(peer.channel(), build, newIncarnation);
                 PeerProtocol.write(peer.channel(), PeerProtocol.state(newEndpoint, 1, "ready", newFlow));
                 final var rejoined = awaitObservedPeer(runtime);
                 assertEquals(newEndpoint.value(), rejoined.values().get("advertisedEndpoint"));
                 assertEquals(newFlow, rejoined.values().get("offloadFlow"));
+                assertEquals(RailixValue.string(newIncarnation.toString()), rejoined.values().get("incarnationId"));
             }
             awaitPeerRemoval(runtime);
 
@@ -440,11 +455,11 @@ class PeerTlsTest {
                 final long initialStateSent;
                 try (PeerTlsConnection connection = accept(seed, seedListener)) {
                     final PeerChannel channel = connection.channel();
-                    assertTrue(PeerProtocol.read(channel).isPresent());
+                    final UUID peerIncarnation = readPeerIncarnation(channel);
                     PeerProtocol.write(channel, PeerProtocol.hello(build, MESH_ID,
                             SERVER_ID, UUID.randomUUID()));
                     PeerProtocol.write(channel, PeerProtocol.state(seedEndpoint, 2, "ready", RailixValue.nullValue()));
-                    assertTrue(PeerProtocol.read(channel).filter(PeerProtocol::validState).isPresent());
+                    assertInitialState(channel, peerIncarnation);
                     initialStateSent = System.nanoTime();
                 }
                 try (Socket retry = seedListener.accept()) {
@@ -468,9 +483,8 @@ class PeerTlsTest {
             runtime.start();
             try (PeerTlsConnection healthy = tls("client").dial(address, deadline())) {
                 final PeerChannel channel = healthy.channel();
-                exchangeClientHello(channel, build, UUID.randomUUID());
+                receiveProposal(channel, build, UUID.randomUUID());
                 final PeerEndpoint advertised = new PeerEndpoint("127.0.0.1", healthy.transport().getLocalPort());
-                assertTrue(PeerProtocol.read(channel).filter(PeerProtocol::validState).isPresent());
                 PeerProtocol.write(channel, PeerProtocol.state(advertised, 2, "ready", RailixValue.nullValue()));
                 assertEquals(Map.of("type", RailixValue.string("heartbeat"), "status", RailixValue.string("ready"),
                                 "availableFlowSlots", RailixValue.number(2)),

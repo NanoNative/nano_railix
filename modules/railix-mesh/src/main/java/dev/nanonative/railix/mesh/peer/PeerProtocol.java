@@ -87,27 +87,23 @@ final class PeerProtocol {
                 "availableFlowSlots", RailixValue.number(availableFlowSlots))));
     }
 
-    static boolean validState(final RailixValue.ObjectValue state) {
+    static Optional<PeerStatus> readState(final RailixValue.ObjectValue state, final UUID incarnationId) {
         final Map<String, RailixValue> fields = state.values();
-        return fields.keySet().equals(STATE_FIELDS)
-                && "state".equals(text(fields.get("type")))
-                && PEER_PHASES.containsKey(text(fields.get("status")))
-                && PeerEndpoint.isValid(fields.get("advertisedEndpoint"))
-                && fields.get("availableFlowSlots") instanceof RailixValue.NumberValue slots
-                && isNonNegativeInt(slots)
-                && (fields.get("offloadFlow") instanceof RailixValue.NullValue
-                        || MeshUtil.isFlowId(text(fields.get("offloadFlow"))))
-                && NO_PEER_HINTS.equals(fields.get("peerHints"));
-    }
-
-    /** Converts a validated state frame for publication outside the wire protocol. */
-    static PeerStatus peerStatus(final UUID incarnationId, final RailixValue.ObjectValue state) {
-        final Map<String, RailixValue> fields = state.values();
-        final RailixValue.NumberValue slots = (RailixValue.NumberValue) fields.get("availableFlowSlots");
-        final Optional<String> flow = fields.get("offloadFlow") instanceof RailixValue.StringValue name
-                ? Optional.of(name.value()) : Optional.empty();
-        return new PeerStatus(incarnationId, PEER_PHASES.get(text(fields.get("status"))),
-                PeerEndpoint.read(fields.get("advertisedEndpoint")).orElseThrow(), slots.value().intValue(), flow);
+        final PeerStatus.Phase phase = PEER_PHASES.get(text(fields.get("status")));
+        final RailixValue flow = fields.get("offloadFlow");
+        final String flowId = text(flow);
+        if (!fields.keySet().equals(STATE_FIELDS)
+                || !"state".equals(text(fields.get("type")))
+                || phase == null
+                || !(fields.get("availableFlowSlots") instanceof RailixValue.NumberValue slots)
+                || !isNonNegativeInt(slots)
+                || (!(flow instanceof RailixValue.NullValue) && !MeshUtil.isFlowId(flowId))
+                || !NO_PEER_HINTS.equals(fields.get("peerHints"))) {
+            return Optional.empty();
+        }
+        final Optional<String> offloadFlow = flowId.isEmpty() ? Optional.empty() : Optional.of(flowId);
+        return PeerEndpoint.read(fields.get("advertisedEndpoint"))
+                .map(endpoint -> new PeerStatus(incarnationId, phase, endpoint, slots.value().intValue(), offloadFlow));
     }
 
     static Optional<PeerStatus> applyHeartbeat(final RailixValue.ObjectValue heartbeat, final PeerStatus previous) {
