@@ -95,7 +95,8 @@ message. Invocation IDs correlate responses that can complete out of order on th
 | Message | Content |
 | --- | --- |
 | `hello` | `type` is `hello.v1`. Both replicas send `logicalBuildId`, `meshId`, `replicaId`, and `incarnationId`. |
-| `state` | `type` is `state`. Carries `status` (`starting`, `ready`, or `draining`), `advertisedEndpoint`, `availableFlowSlots`, `offloadFlow` (a Trigger ID or `null`), and `peerHints`. Also serves as the heartbeat. |
+| `state` | `type` is `state`. Exchanged once per join. Carries `status` (`starting`, `ready`, or `draining`), `advertisedEndpoint`, `availableFlowSlots`, `offloadFlow` (a Trigger ID or `null`), and `peerHints`. |
+| `heartbeat` | `type` is `heartbeat`. Carries only `status` and `availableFlowSlots` after the initial state exchange. |
 | `invoke` | Compiled continuation, canonical input, and invocation ID. The invocation ID correlates all messages for the call. `admissionNanos` is a ten-digit decimal string (up to five seconds) stamped when the writer is ready. |
 | `refused` | Terminal before admission. Structured reason includes build mismatch, saturation, drain, ineligibility, or expiry. |
 | `outcome` | Terminal after admission. `payload` contains the `RunResult` with its context and branch outcomes where applicable. |
@@ -112,12 +113,13 @@ certificate, mesh authority, and logical build. Close on mismatch before sending
 Keep the authenticated build ID for the session. The replica with the lexicographically smaller
 certificate-bound ID reserves a socket and sends `state` first. Its peer validates that state,
 reserves the same socket locally and replies with `state`. Each side publishes the peer after
-sending and validating initial state.
+sending and validating initial state. Bind the advertised endpoint and Flow to that authenticated
+connection. Discard its state on disconnect and validate fresh initial state on every join.
 
 | Prototype timing | Contract |
 | --- | --- |
 | Join | One internal 5-second deadline from dial or accept covers DNS, TCP, TLS, `hello`, and the initial `state` exchange. Reserve outbound connection capacity after DNS so inbound joins can proceed. Try resolved addresses in resolver order. Divide remaining time among untried addresses and carry unused time forward. Close on expiry and apply the discovery retry policy. |
-| Heartbeat | Send `state` every 2 seconds with a 2-second send deadline. Skip on queue expiry. Abort on active write expiry. Close and remove a peer after 8 seconds without valid `state` or immediately on disconnect. |
+| Heartbeat | Send `heartbeat` every 2 seconds with a 2-second send deadline. Skip on queue expiry. Abort on active write expiry. Only a valid heartbeat extends liveness. Close on an invalid heartbeat and remove the peer on disconnect or after 8 seconds without a valid heartbeat. |
 
 ## Discovery And Peer Knowledge
 
@@ -253,7 +255,7 @@ reach replicas directly or through a deployment-provided reverse proxy.
 | --- | --- |
 | MESH-001/002 | Build offline. Run executable JARs with mesh omitted, inactive, active, and invalid configuration. Inspect the JAR, listeners, normal source execution, and process cleanup. Invalid requested configuration fails before binding. |
 | MESH-003/005 | Run two fixed-peer JVMs with separate credentials. Verify mutual TLS, matching `hello`, initial `state` exchange, and selected-process status in Creator. Exercise unknown or expired credentials, wrong mesh, replica, or key, and unsupported opening. Different logical builds close before either side publishes `state`. At dispatch, a mismatched invocation is refused before execution or permit acquisition. |
-| MESH-004 | Send a valid `starting` state. Verify the peer joins and stays ineligible for offload until it reports `ready`. In a separate run, complete TLS and `hello` and withhold the first `state` past the join deadline. Verify the session times out while the replica keeps serving local requests. |
+| MESH-004 | Send a valid `starting` state. Verify the peer joins and stays ineligible for offload until a `ready` heartbeat. Verify that a heartbeat cannot replace initial state or alter the advertised endpoint or Flow, and that reconnecting publishes fresh initial state. Complete TLS and `hello` and withhold the first `state` past the join deadline. Verify the session times out while the replica keeps serving local requests. |
 | MESH-004 | Join four configured replicas. Stop the original seed. Verify the survivors stay connected and a restarted replica joins through a survivor. Exercise a two-host bootstrap. |
 | MESH-004 | Start with the seed down. Verify bounded retries, local responses, and reconnection. Verify that aliases share backoff, DNS contention respects the join deadline, and stale or disconnected peers are removed. |
 | MESH-004 | Exercise occupied ports during loopback probing. Verify two attempts for a repeatedly hinted unreachable address. |

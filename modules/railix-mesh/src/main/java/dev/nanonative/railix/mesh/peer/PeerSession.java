@@ -6,6 +6,7 @@ import dev.nanonative.railix.mesh.AdmittedFlow;
 import dev.nanonative.railix.mesh.MeshErrors;
 import dev.nanonative.railix.mesh.PeerEndpoint;
 import dev.nanonative.railix.mesh.PeerStatus;
+import dev.nanonative.railix.mesh.PeerStatus.Availability;
 
 import javax.net.ssl.SSLException;
 import java.io.IOException;
@@ -44,12 +45,14 @@ public final class PeerSession implements AutoCloseable {
             1, Thread.ofVirtual().name("railix-mesh-flow-deadline").factory());
     private final Semaphore retainedBytes = new Semaphore(2 * PeerFrames.MAX_DATA_BODY_BYTES);
     private final RailixValue offloadFlow;
-    private final Supplier<byte[]> advertise;
+    private final Supplier<Availability> advertise;
     private final Function<FlowContinuation, Optional<AdmittedFlow>> admit;
+    private Availability encodedAvailability;
+    private byte[] heartbeatBody;
 
     private PeerSession(final PeerTls tls, final UUID meshId, final String build,
                         final PeerEndpoint advertised, final Optional<String> offloadFlow,
-                        final Supplier<byte[]> localState,
+                        final Supplier<Availability> advertise,
                         final Function<FlowContinuation, Optional<AdmittedFlow>> admit) {
         this.tls = tls;
         this.meshId = meshId;
@@ -58,7 +61,7 @@ public final class PeerSession implements AutoCloseable {
         helloBody = PeerProtocol.hello(build, meshId, tls.replicaId(), incarnation);
         this.advertised = advertised;
         this.offloadFlow = offloadFlow.<RailixValue>map(RailixValue::string).orElseGet(RailixValue::nullValue);
-        this.advertise = localState;
+        this.advertise = advertise;
         this.admit = admit;
         deadlines.setRemoveOnCancelPolicy(true);
     }
@@ -73,7 +76,7 @@ public final class PeerSession implements AutoCloseable {
      * @param identityPassword file containing the identity store password
      * @param trust PKCS12 store of trusted issuers
      * @param trustPassword file containing the trust store password
-     * @param localState supplies the encoded local advertisement for handshake and heartbeat writes
+     * @param advertise supplies current local readiness and capacity
      * @param admit attempts to admit a remote Flow to the local application
      * @return a session handler ready for incoming and outgoing connections
      * @throws IOException if a credential file cannot be read
@@ -82,20 +85,25 @@ public final class PeerSession implements AutoCloseable {
     public static PeerSession open(final UUID meshId, final String build, final PeerEndpoint advertised,
                                    final Optional<String> offloadFlow,
                                    final Path identity, final Path identityPassword,
-                                   final Path trust, final Path trustPassword, final Supplier<byte[]> localState,
+                                   final Path trust, final Path trustPassword, final Supplier<Availability> advertise,
                                    final Function<FlowContinuation, Optional<AdmittedFlow>> admit)
             throws IOException, GeneralSecurityException {
         final PeerTls tls = PeerTls.load(meshId, identity, identityPassword, trust, trustPassword);
-        return new PeerSession(tls, meshId, build, advertised, offloadFlow, localState, admit);
+        return new PeerSession(tls, meshId, build, advertised, offloadFlow, advertise, admit);
     }
 
-    /** Encodes the local endpoint and Flow alongside the current readiness and capacity. */
-    public byte[] encodeState(final String status, final int capacity) {
-        return PeerProtocol.state(advertised, capacity, status, offloadFlow);
+    private byte[] localState() {
+        final Availability current = advertise.get();
+        return PeerProtocol.state(advertised, current.availableFlowSlots(), current.phase().label(), offloadFlow);
     }
 
-    private synchronized byte[] localState() {
-        return advertise.get();
+    private synchronized byte[] localHeartbeat() {
+        final Availability current = advertise.get();
+        if (current != encodedAvailability) {
+            heartbeatBody = PeerProtocol.heartbeat(current.phase().label(), current.availableFlowSlots());
+            encodedAvailability = current;
+        }
+        return heartbeatBody;
     }
 
     @Override
@@ -189,13 +197,13 @@ public final class PeerSession implements AutoCloseable {
                 onRejected.accept(MeshErrors.JOIN_TIMEOUT);
                 return false;
             }
-            final RailixValue.ObjectValue initialState = peerState.orElseThrow();
+            final PeerStatus initialStatus = PeerProtocol.peerStatus(peer.incarnationId(), peerState.orElseThrow());
             flows.startWriter();
-            joined = onState.test(PeerProtocol.peerStatus(peer.incarnationId(), initialState));
+            joined = onState.test(initialStatus);
             if (!joined) {
                 return false;
             }
-            heartbeatReceived = exchangeHeartbeats(peer, initialState, expires, onState);
+            heartbeatReceived = exchangeHeartbeats(peer, initialStatus, expires, onState);
         } catch (final IOException failure) {
             if (!joined) {
                 onRejected.accept(expires.get() == 0 ? MeshErrors.JOIN_TIMEOUT : MeshErrors.PEER_UNAVAILABLE);
@@ -270,26 +278,26 @@ public final class PeerSession implements AutoCloseable {
     }
 
     private boolean exchangeHeartbeats(final PeerConnection peer,
-                                       final RailixValue.ObjectValue initialState, final AtomicLong expires,
+                                       final PeerStatus initialStatus, final AtomicLong expires,
                                        final Predicate<PeerStatus> onState)
             throws InterruptedException {
         final PeerFlowCalls flows = peer.flows();
         final ScheduledFuture<?> heartbeat;
         try {
-            heartbeat = deadlines.scheduleWithFixedDelay(() -> flows.queueHeartbeat(this::localState),
+            heartbeat = deadlines.scheduleWithFixedDelay(() -> flows.queueHeartbeat(this::localHeartbeat),
                     HEARTBEAT.toNanos(), HEARTBEAT.toNanos(), TimeUnit.NANOSECONDS);
         } catch (final RejectedExecutionException stopped) {
             return false;
         }
         boolean heartbeatReceived = false;
         try {
-            RailixValue.ObjectValue publishedState = initialState;
+            PeerStatus publishedStatus = initialStatus;
             while (!Thread.currentThread().isInterrupted()) {
                 if (!(flows.read() instanceof PeerMessage message)) {
                     break;
                 }
-                final RailixValue.ObjectValue state = message.value();
-                if (!"state".equals(PeerProtocol.text(state.values().get("type")))) {
+                final RailixValue.ObjectValue frame = message.value();
+                if (!PeerProtocol.HEARTBEAT_TYPE.equals(PeerProtocol.text(frame.values().get("type")))) {
                     if (!flows.receive(message)) {
                         break;
                     }
@@ -298,21 +306,16 @@ public final class PeerSession implements AutoCloseable {
                 if (message.bodyBytes() > PeerFrames.MAX_CONTROL_BODY_BYTES) {
                     break;
                 }
-                final boolean changed = !PeerProtocol.sameAdvertisement(state, publishedState);
-                if (changed && !PeerProtocol.validState(state)) {
-                    break;
-                }
-                if (!extendPeerDeadline(expires)) {
+                final Optional<PeerStatus> updated = PeerProtocol.applyHeartbeat(frame, publishedStatus);
+                if (updated.isEmpty() || !extendPeerDeadline(expires)) {
                     break;
                 }
                 heartbeatReceived = true;
-                if (!changed) {
-                    continue;
-                }
-                if (!onState.test(PeerProtocol.peerStatus(peer.incarnationId(), state))) {
+                final PeerStatus status = updated.orElseThrow();
+                if (status != publishedStatus && !onState.test(status)) {
                     break;
                 }
-                publishedState = state;
+                publishedStatus = status;
             }
         } catch (final IOException disconnected) {
             // The session ended. An earlier heartbeat still counts for retry backoff.

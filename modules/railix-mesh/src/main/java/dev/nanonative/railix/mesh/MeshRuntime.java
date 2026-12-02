@@ -47,7 +47,7 @@ public final class MeshRuntime implements AutoCloseable {
     private final Map<UUID, Member> members = new TreeMap<>();
     private final Function<FlowContinuation, Optional<RunResult>> runContinuation;
     private volatile RailixValue.ObjectValue status;
-    private volatile MeshTransport.Advertisement advertisement;
+    private volatile PeerStatus.Availability advertisement;
     private RailixValue lastRejection = ABSENT;
     private int available;
     private boolean started; // Guarded by transportLifecycle.
@@ -250,14 +250,15 @@ public final class MeshRuntime implements AutoCloseable {
         publish("draining");
     }
 
-    private MeshTransport.Advertisement localAdvertisement() {
-        final MeshTransport.Advertisement cached = advertisement;
+    private PeerStatus.Availability localAdvertisement() {
+        final PeerStatus.Availability cached = advertisement;
         if (cached != null) {
             return cached;
         }
         synchronized (this) {
             if (advertisement == null) {
-                advertisement = new MeshTransport.Advertisement(draining, draining ? 0 : available);
+                advertisement = draining ? new PeerStatus.Availability(PeerStatus.Phase.DRAINING, 0)
+                        : new PeerStatus.Availability(PeerStatus.Phase.READY, available);
             }
             return advertisement;
         }

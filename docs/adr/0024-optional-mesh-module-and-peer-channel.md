@@ -241,6 +241,13 @@ Mesh observation originally included a peer list and a copy of one peer for Crea
 Creator now selects the summary from the list. Publishing both fields repeated the same peer
 data and made the runtime carry a presentation choice.
 
+## 2026-12-02 — Compact heartbeats
+
+The wire contract uses `hello.v1` during development. The initial state exchange
+establishes the advertised endpoint and offload Flow for the life of the connection. Periodic
+heartbeats carry readiness and available slots. Rejoins validate fresh initial state. The logical
+check rejects incompatible mesh artifacts during hello.
+
 ## Relationship To ADR 0013
 
 This ADR amends [ADR 0013](0013-small-java-product-boundary.md) on the size of the production

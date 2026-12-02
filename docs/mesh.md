@@ -28,12 +28,12 @@ sequenceDiagram
     B->>A: Initial state confirms the socket
     Note over A,B: Each side joins after sending and validating initial state
     loop While connected
-        B->>A: State heartbeat
-        A->>B: State heartbeat
+        B->>A: Heartbeat with readiness and free slots
+        A->>B: Heartbeat with readiness and free slots
     end
 ```
 
-State carries readiness, available Flow capacity, and the advertised mesh address. An identity
+Initial state also carries the advertised mesh address and offload Flow. An identity
 or build mismatch closes the connection before state is exchanged. A duplicate closes while the
 agreed socket stays available for offloads. A disconnect or heartbeat timeout removes the peer.
 Failed attempts to a configured seed are retried with backoff.

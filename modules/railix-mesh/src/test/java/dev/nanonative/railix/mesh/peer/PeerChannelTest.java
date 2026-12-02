@@ -8,7 +8,6 @@ import dev.nanonative.railix.mesh.AdmittedFlow;
 import dev.nanonative.railix.mesh.MeshErrors;
 import dev.nanonative.railix.mesh.MeshUtil;
 import dev.nanonative.railix.mesh.OffloadResult;
-import dev.nanonative.railix.mesh.PeerEndpoint;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -84,8 +83,8 @@ class PeerChannelTest {
         try (PeerChannel channel = new PeerChannel(new PeerStreamSocket(InputStream.nullInputStream(), output));
              ScheduledExecutorService timers = Executors.newSingleThreadScheduledExecutor();
              ExecutorService tasks = Executors.newVirtualThreadPerTaskExecutor()) {
-            final byte[] state = readyState();
-            final Future<Boolean> heartbeat = tasks.submit(() -> channel.writeBefore(() -> state,
+            final byte[] frame = readyHeartbeat();
+            final Future<Boolean> heartbeat = tasks.submit(() -> channel.writeBefore(() -> frame,
                     PeerFrames.MAX_CONTROL_BODY_BYTES, System.nanoTime() + MILLISECONDS.toNanos(500),
                     timers, aborted::countDown));
             try {
@@ -101,7 +100,7 @@ class PeerChannelTest {
     @Test
     void invocationBudgetAccountsForTimeWaitingForTheWriter() throws Exception {
         final FrameWriteGate output = new FrameWriteGate();
-        final byte[] heartbeat = readyState();
+        final byte[] heartbeat = readyHeartbeat();
         try (PeerChannel channel = new PeerChannel(new PeerStreamSocket(InputStream.nullInputStream(), output));
              ScheduledExecutorService timers = Executors.newSingleThreadScheduledExecutor();
              ExecutorService tasks = Executors.newVirtualThreadPerTaskExecutor();
@@ -121,7 +120,7 @@ class PeerChannelTest {
                 output.resume.countDown();
                 assertTrue(output.flushed.tryAcquire(2, 1, SECONDS));
                 final ByteArrayInputStream frames = new ByteArrayInputStream(output.bytes.toByteArray());
-                assertTrue(PeerProtocol.validState(response(frames)));
+                assertEquals(RailixValue.string("heartbeat"), response(frames).values().get("type"));
                 final long budget = FlowWire.admissionNanos(response(frames).values().get(FlowWire.ADMISSION_NANOS));
                 assertTrue(budget > 0 && budget <= deadline - releasedAt);
                 calls.close();
@@ -135,7 +134,7 @@ class PeerChannelTest {
     @Test
     void interruptionBeforeDispatchCancelsWithoutWritingAFrame() throws Exception {
         final FrameWriteGate output = new FrameWriteGate();
-        final byte[] heartbeat = readyState();
+        final byte[] heartbeat = readyHeartbeat();
         try (PeerChannel channel = new PeerChannel(new PeerStreamSocket(InputStream.nullInputStream(), output));
              ScheduledExecutorService timers = Executors.newSingleThreadScheduledExecutor();
              ExecutorService tasks = Executors.newVirtualThreadPerTaskExecutor();
@@ -159,7 +158,7 @@ class PeerChannelTest {
             assertTrue(output.flushed.tryAcquire(1, SECONDS));
             assertFalse(output.flushed.tryAcquire(100, MILLISECONDS));
             final ByteArrayInputStream frames = new ByteArrayInputStream(output.bytes.toByteArray());
-            assertTrue(PeerProtocol.validState(response(frames)));
+            assertEquals(RailixValue.string("heartbeat"), response(frames).values().get("type"));
             assertEquals(0, frames.available());
         }
     }
@@ -202,8 +201,8 @@ class PeerChannelTest {
         return PeerFlowCalls.prepare(PeerChannelTest::emptyContinuation, deadline).apply(calls);
     }
 
-    private static byte[] readyState() {
-        return PeerProtocol.state(new PeerEndpoint("127.0.0.1", 7401), 1, "ready", RailixValue.nullValue());
+    private static byte[] readyHeartbeat() {
+        return PeerProtocol.heartbeat("ready", 1);
     }
 
     private static FlowContinuation emptyContinuation() {
@@ -228,7 +227,7 @@ class PeerChannelTest {
 
     @Test
     void refusalUnderInputPressureKeepsTheReaderAvailableWhileTheWriterIsBusy() throws Exception {
-        final byte[] heartbeat = readyState();
+        final byte[] heartbeat = readyHeartbeat();
         final FrameWriteGate output = new FrameWriteGate();
         final PeerStreamSocket socket = new PeerStreamSocket(invocationWire(heartbeat), output);
         try (PeerChannel channel = new PeerChannel(socket);
@@ -244,13 +243,13 @@ class PeerChannelTest {
                     assertTrue(calls.receive(assertInstanceOf(PeerMessage.class, calls.read())));
                     return assertInstanceOf(PeerMessage.class, calls.read()).value();
                 });
-                assertTrue(PeerProtocol.validState(next.get(1, SECONDS)));
+                assertEquals(RailixValue.string("heartbeat"), next.get(1, SECONDS).values().get("type"));
             } finally {
                 output.resume.countDown();
             }
             assertTrue(output.flushed.tryAcquire(2, 1, SECONDS));
             final ByteArrayInputStream frames = new ByteArrayInputStream(output.bytes.toByteArray());
-            assertTrue(PeerProtocol.validState(response(frames)));
+            assertEquals(RailixValue.string("heartbeat"), response(frames).values().get("type"));
             final Map<String, RailixValue> refusal = response(frames).values();
             assertEquals("refused", PeerProtocol.text(refusal.get("type")));
             assertEquals("unavailable", PeerProtocol.text(refusal.get("reason")));

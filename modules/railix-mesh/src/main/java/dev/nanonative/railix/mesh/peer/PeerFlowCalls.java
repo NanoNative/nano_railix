@@ -332,8 +332,8 @@ public final class PeerFlowCalls implements AutoCloseable {
         return now + Math.min(deadline - now, PeerChannel.WRITE_NANOS);
     }
 
-    void queueHeartbeat(final Supplier<byte[]> state) {
-        queueControl(heartbeats, state);
+    void queueHeartbeat(final Supplier<byte[]> heartbeat) {
+        queueControl(heartbeats, heartbeat);
     }
 
     private void queueControl(final Semaphore slots, final Supplier<byte[]> frame) {

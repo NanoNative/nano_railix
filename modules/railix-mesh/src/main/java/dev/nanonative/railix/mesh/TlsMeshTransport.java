@@ -1,7 +1,6 @@
 package dev.nanonative.railix.mesh;
 
 import dev.nanonative.railix.core.project.FlowContinuation;
-import dev.nanonative.railix.mesh.MeshTransport.Advertisement;
 import dev.nanonative.railix.mesh.MeshTransport.Callbacks;
 import dev.nanonative.railix.mesh.MeshTransport.PeerRef;
 import dev.nanonative.railix.mesh.peer.PeerConnection;
@@ -81,17 +80,6 @@ final class TlsMeshTransport {
                 state.connections.execute(() -> dial(state, seed));
             }
         }
-    }
-
-    // PeerSession serializes access to the encoded advertisement.
-    private static byte[] localState(final State state) {
-        final Advertisement current = state.callbacks.advertise().get();
-        if (current != state.encodedAdvertisement) {
-            state.encodedState = state.peerSession.encodeState(current.draining() ? "draining" : "ready",
-                    current.availableFlowSlots());
-            state.encodedAdvertisement = current;
-        }
-        return state.encodedState;
     }
 
     private static Function<PeerRef, OffloadResult> prepareOffload(final State state,
@@ -401,8 +389,6 @@ final class TlsMeshTransport {
         private final Thread acceptor;
         private volatile boolean closed;
         private long joinGeneration;
-        private Advertisement encodedAdvertisement;
-        private byte[] encodedState;
 
         private State(final MeshConfig config, final String build, final ServerSocket listener,
                       final PeerAddressResolver resolver, final Callbacks callbacks)
@@ -413,7 +399,7 @@ final class TlsMeshTransport {
             this.callbacks = callbacks;
             peerSession = PeerSession.open(config.meshId(), build, config.advertised(), config.offloadFlow(),
                     config.identity().path(), config.identity().passwordFile(),
-                    config.trust().path(), config.trust().passwordFile(), () -> localState(this), callbacks.admit());
+                    config.trust().path(), config.trust().passwordFile(), callbacks.advertise(), callbacks.admit());
             acceptor = Thread.ofVirtual().name("railix-mesh-listener").unstarted(() -> accept(this));
         }
     }

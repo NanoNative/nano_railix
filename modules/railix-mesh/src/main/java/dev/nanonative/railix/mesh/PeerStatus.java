@@ -17,6 +17,9 @@ public record PeerStatus(UUID incarnationId, Phase phase, PeerEndpoint advertise
         }
     }
 
+    /** Readiness and free slots advertised by the local replica. */
+    public record Availability(Phase phase, int availableFlowSlots) {}
+
     public enum Phase {
         STARTING("starting"),
         READY("ready"),

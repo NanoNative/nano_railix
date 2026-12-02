@@ -19,10 +19,13 @@ import java.util.UUID;
 
 final class PeerProtocol {
     static final int MAX_NODES = 65_536;
+    static final String HEARTBEAT_TYPE = "heartbeat";
+    private static final String HELLO_TYPE = "hello.v1";
     private static final Set<String> HELLO_FIELDS = Set.of(
             "type", "logicalBuildId", "meshId", "replicaId", "incarnationId");
     private static final Set<String> STATE_FIELDS = Set.of(
             "type", "status", "advertisedEndpoint", "availableFlowSlots", "peerHints", "offloadFlow");
+    private static final Set<String> HEARTBEAT_FIELDS = Set.of("type", "status", "availableFlowSlots");
     private static final RailixValue.ArrayValue NO_PEER_HINTS = RailixValue.array(List.of());
     private static final Map<String, PeerStatus.Phase> PEER_PHASES = Map.of(
             PeerStatus.Phase.STARTING.label(), PeerStatus.Phase.STARTING,
@@ -36,7 +39,7 @@ final class PeerProtocol {
 
     static byte[] hello(final String build, final UUID mesh, final UUID replica, final UUID incarnation) {
         return encode(RailixValue.object(Map.of(
-                "type", RailixValue.string("hello.v1"),
+                "type", RailixValue.string(HELLO_TYPE),
                 "logicalBuildId", RailixValue.string(build),
                 "meshId", RailixValue.string(mesh.toString()),
                 "replicaId", RailixValue.string(replica.toString()),
@@ -47,7 +50,7 @@ final class PeerProtocol {
                                         final UUID peer, final UUID local) {
         final Map<String, RailixValue> fields = hello.values();
         if (!fields.keySet().equals(HELLO_FIELDS)
-                || !"hello.v1".equals(text(fields.get("type")))
+                || !HELLO_TYPE.equals(text(fields.get("type")))
                 || !MeshUtil.isCanonicalUuid(text(fields.get("incarnationId")))) {
             return Optional.of(MeshErrors.INVALID_HELLO);
         }
@@ -77,6 +80,13 @@ final class PeerProtocol {
                 "id", RailixValue.string(id), "reason", RailixValue.string(reason))));
     }
 
+    static byte[] heartbeat(final String status, final int availableFlowSlots) {
+        return encode(RailixValue.object(Map.of(
+                "type", RailixValue.string(HEARTBEAT_TYPE),
+                "status", RailixValue.string(status),
+                "availableFlowSlots", RailixValue.number(availableFlowSlots))));
+    }
+
     static boolean validState(final RailixValue.ObjectValue state) {
         final Map<String, RailixValue> fields = state.values();
         return fields.keySet().equals(STATE_FIELDS)
@@ -100,16 +110,22 @@ final class PeerProtocol {
                 PeerEndpoint.read(fields.get("advertisedEndpoint")).orElseThrow(), slots.value().intValue(), flow);
     }
 
-    static boolean sameAdvertisement(final RailixValue.ObjectValue state, final RailixValue.ObjectValue published) {
-        final Map<String, RailixValue> fields = state.values();
-        final Map<String, RailixValue> previous = published.values();
-        // The reader has checked the type. The four advertised fields and empty hints account for the rest.
-        return fields.size() == STATE_FIELDS.size()
-                && NO_PEER_HINTS.equals(fields.get("peerHints"))
-                && previous.get("status").equals(fields.get("status"))
-                && previous.get("advertisedEndpoint").equals(fields.get("advertisedEndpoint"))
-                && previous.get("availableFlowSlots").equals(fields.get("availableFlowSlots"))
-                && previous.get("offloadFlow").equals(fields.get("offloadFlow"));
+    static Optional<PeerStatus> applyHeartbeat(final RailixValue.ObjectValue heartbeat, final PeerStatus previous) {
+        final Map<String, RailixValue> fields = heartbeat.values();
+        final PeerStatus.Phase phase = PEER_PHASES.get(text(fields.get("status")));
+        if (!fields.keySet().equals(HEARTBEAT_FIELDS)
+                || !HEARTBEAT_TYPE.equals(text(fields.get("type")))
+                || phase == null
+                || !(fields.get("availableFlowSlots") instanceof RailixValue.NumberValue slots)
+                || !isNonNegativeInt(slots)) {
+            return Optional.empty();
+        }
+        final int available = slots.value().intValue();
+        if (phase == previous.phase() && available == previous.availableFlowSlots()) {
+            return Optional.of(previous);
+        }
+        return Optional.of(new PeerStatus(previous.incarnationId(), phase, previous.advertisedEndpoint(),
+                available, previous.offloadFlow()));
     }
 
     static Optional<RailixValue.ObjectValue> read(final PeerChannel channel) throws IOException, InterruptedException {
