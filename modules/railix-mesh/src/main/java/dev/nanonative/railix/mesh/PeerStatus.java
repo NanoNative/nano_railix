@@ -6,19 +6,16 @@ import java.util.UUID;
 
 /** An authenticated peer's advertised readiness and capacity. */
 public record PeerStatus(UUID incarnationId, Phase phase, PeerEndpoint advertisedEndpoint,
-                         int availableFlowSlots, Optional<String> offloadFlow) {
+                         int flowCapacity, int availableFlowSlots, Optional<String> offloadFlow) {
     public PeerStatus {
         Objects.requireNonNull(incarnationId, "incarnationId");
         Objects.requireNonNull(phase, "phase");
         Objects.requireNonNull(advertisedEndpoint, "advertisedEndpoint");
         Objects.requireNonNull(offloadFlow, "offloadFlow");
-        if (availableFlowSlots < 0) {
-            throw new IllegalArgumentException("Available Flow slots must be non-negative.");
+        if (flowCapacity < 1 || availableFlowSlots < 0 || availableFlowSlots > flowCapacity) {
+            throw new IllegalArgumentException("A peer needs positive Flow capacity and available slots within that capacity.");
         }
     }
-
-    /** Readiness and free slots advertised by the local replica. */
-    public record Availability(Phase phase, int availableFlowSlots) {}
 
     public enum Phase {
         STARTING("starting"),

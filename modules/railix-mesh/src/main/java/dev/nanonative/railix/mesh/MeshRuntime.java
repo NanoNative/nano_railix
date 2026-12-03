@@ -17,7 +17,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
 import java.util.UUID;
-import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -30,8 +29,6 @@ import static dev.nanonative.railix.mesh.OffloadResult.Incomplete.NOT_ADMITTED;
 public final class MeshRuntime implements AutoCloseable {
     private static final long INVOCATION_NANOS = Duration.ofSeconds(5).toNanos();
     private static final long DRAIN_NANOS = Duration.ofSeconds(30).toNanos();
-    private static final int MAX_PENDING_OFFLOADS = 12;
-    private static final int MAX_OFFLOAD_ATTEMPTS = 3;
     private static final RailixValue ABSENT = RailixValue.nullValue();
     private static final RunResult CANCELLED = new RunResult.Cancelled();
     private static final RunResult UNCERTAIN = new RunResult.Failed(new RunFailure(
@@ -43,11 +40,13 @@ public final class MeshRuntime implements AutoCloseable {
     private final Object transportLifecycle = new Object();
     private final UUID replicaId;
     private final String build;
-    private final Semaphore pendingFlows = new Semaphore(MAX_PENDING_OFFLOADS);
     private final Map<UUID, Member> members = new TreeMap<>();
+    private List<PeerRef> offloadPeers = List.of();
+    private long outboundCapacity;
+    private long pendingOffloads;
     private final Function<FlowContinuation, Optional<RunResult>> runContinuation;
     private volatile RailixValue.ObjectValue status;
-    private volatile PeerStatus.Availability advertisement;
+    private volatile ReplicaAvailability advertisement;
     private RailixValue lastRejection = ABSENT;
     private int available;
     private boolean started; // Guarded by transportLifecycle.
@@ -151,21 +150,17 @@ public final class MeshRuntime implements AutoCloseable {
                 releaseFlow();
             }
         }
-        if (!isOffloadFlow(trigger) || !pendingFlows.tryAcquire()) {
+        final long deadline = System.nanoTime() + INVOCATION_NANOS;
+        final List<PeerRef> targets = reserveOffload(trigger);
+        if (targets.isEmpty()) {
             return WorkflowRuntime.sourceUnavailable(trigger);
         }
+        final OffloadResult result;
         try {
-            return offload(trigger, outcome, input, recordOffload);
+            result = tryOffload(transport, targets, () -> new FlowContinuation(trigger, outcome, input.get()), deadline);
         } finally {
-            pendingFlows.release();
+            releaseOffload();
         }
-    }
-
-    private RunResult offload(final String trigger, final int outcome, final Supplier<RailixValue.ObjectValue> input,
-                              final Consumer<Boolean> recordOffload) {
-        final long deadline = System.nanoTime() + INVOCATION_NANOS;
-        final OffloadResult result = tryOffload(transport, rankEligiblePeers(trigger),
-                () -> new FlowContinuation(trigger, outcome, input.get()), deadline);
         return switch (result) {
             case OffloadResult.Completed completed -> {
                 recordOffload.accept(true);
@@ -182,30 +177,29 @@ public final class MeshRuntime implements AutoCloseable {
 
     private static OffloadResult tryOffload(final MeshTransport transport, final List<PeerRef> targets,
                                             final Supplier<FlowContinuation> continuation, final long deadline) {
-        if (targets.isEmpty()) {
-            return NOT_ADMITTED;
-        }
         final Function<PeerRef, OffloadResult> attempt = transport.prepareOffload().apply(continuation, deadline);
         for (final PeerRef peer : targets) {
+            if (deadline - System.nanoTime() <= 0) {
+                break;
+            }
             final OffloadResult result = attempt.apply(peer);
-            if (result != NOT_ADMITTED || deadline - System.nanoTime() <= 0) {
+            if (result != NOT_ADMITTED) {
                 return result;
             }
         }
         return NOT_ADMITTED;
     }
 
-    private synchronized List<PeerRef> rankEligiblePeers(final String trigger) {
-        if (draining || closed) {
+    private synchronized List<PeerRef> reserveOffload(final String trigger) {
+        if (draining || closed || pendingOffloads >= outboundCapacity || !isOffloadFlow(trigger)) {
             return List.of();
         }
-        return members.values().stream()
-                .filter(member -> member.status().phase() == PeerStatus.Phase.READY)
-                .filter(member -> member.status().offloadFlow().filter(trigger::equals).isPresent())
-                .sorted(Comparator.comparingInt((Member member) -> member.status().availableFlowSlots()).reversed())
-                .limit(MAX_OFFLOAD_ATTEMPTS)
-                .map(Member::peer)
-                .toList();
+        pendingOffloads++;
+        return offloadPeers;
+    }
+
+    private synchronized void releaseOffload() {
+        pendingOffloads--;
     }
 
     private boolean isOffloadFlow(final String trigger) {
@@ -250,15 +244,15 @@ public final class MeshRuntime implements AutoCloseable {
         publish("draining");
     }
 
-    private PeerStatus.Availability localAdvertisement() {
-        final PeerStatus.Availability cached = advertisement;
+    private ReplicaAvailability localAdvertisement() {
+        final ReplicaAvailability cached = advertisement;
         if (cached != null) {
             return cached;
         }
         synchronized (this) {
             if (advertisement == null) {
-                advertisement = draining ? new PeerStatus.Availability(PeerStatus.Phase.DRAINING, 0)
-                        : new PeerStatus.Availability(PeerStatus.Phase.READY, available);
+                advertisement = draining ? new ReplicaAvailability(PeerStatus.Phase.DRAINING, 0)
+                        : new ReplicaAvailability(PeerStatus.Phase.READY, available);
             }
             return advertisement;
         }
@@ -280,7 +274,7 @@ public final class MeshRuntime implements AutoCloseable {
                     synchronized (this) {
                         closed = true;
                         members.clear();
-                        publish("draining");
+                        publishMembership("draining");
                     }
                 }
             }
@@ -307,6 +301,17 @@ public final class MeshRuntime implements AutoCloseable {
         }
     }
 
+    private void publishMembership(final String phase) {
+        final List<Member> eligible = members.values().stream()
+                .filter(member -> member.status().phase() == PeerStatus.Phase.READY)
+                .filter(member -> member.status().offloadFlow().filter(this::isOffloadFlow).isPresent())
+                .sorted(Comparator.comparingInt((Member member) -> member.status().availableFlowSlots()).reversed())
+                .toList();
+        outboundCapacity = eligible.stream().mapToLong(member -> member.status().flowCapacity()).sum();
+        offloadPeers = eligible.stream().map(Member::peer).toList();
+        publish(phase);
+    }
+
     private void publish(final String phase) {
         final List<RailixValue> observed = members.values().stream().<RailixValue>map(Member::observation).toList();
         status = RailixValue.object(Map.of(
@@ -326,6 +331,7 @@ public final class MeshRuntime implements AutoCloseable {
                 "incarnationId", RailixValue.string(status.incarnationId().toString()),
                 "status", RailixValue.string(status.phase().label()),
                 "advertisedEndpoint", status.advertisedEndpoint().value(),
+                "flowCapacity", RailixValue.number(status.flowCapacity()),
                 "availableFlowSlots", RailixValue.number(status.availableFlowSlots()),
                 "offloadFlow", status.offloadFlow().<RailixValue>map(RailixValue::string).orElse(ABSENT)
         ));
@@ -343,7 +349,7 @@ public final class MeshRuntime implements AutoCloseable {
                 return false;
             }
             mesh.members.put(peer.replicaId(), new Member(peer, status, observePeer(peer, status)));
-            mesh.publish("joined");
+            mesh.publishMembership("joined");
             return true;
         }
     }
@@ -353,7 +359,7 @@ public final class MeshRuntime implements AutoCloseable {
             final Member member = mesh.members.get(peer.replicaId());
             if (member != null && member.peer().equals(peer)) {
                 mesh.members.remove(peer.replicaId());
-                mesh.publish(mesh.members.isEmpty() ? "waiting" : "joined");
+                mesh.publishMembership(mesh.members.isEmpty() ? "waiting" : "joined");
             }
         }
     }

@@ -47,16 +47,16 @@ credential enrollment, and rotation.
   the connection and ingress are still available.
 - **MESH-010 — Failure distinction.** Distinguish known non-admission, a terminal Flow outcome,
   and uncertain completion. Retry at another eligible peer only after known
-  non-admission and within the original attempt and deadline limits. If a failure follows
-  possible admission, report uncertain completion and stop placement attempts.
+  non-admission and within the original deadline. Try each eligible peer at most once. If delivery
+  was possible and the outcome is unknown, report uncertain completion and stop placement attempts.
 - **MESH-011 — One operation budget.** Transfer, admission, and the reply share one ingress
   deadline. Stamp the remaining duration after encoding and the writer wait. The receiver
   validates the bound and starts its local clock budget at the frame header. Admission transfers
   ownership of execution to the receiver. Expiry or connection loss ends the reply path while
   the accepted Flow continues under the receiver's application lifecycle.
 - **MESH-012 — Distributed backpressure.** Bound execution, pending invocations, payload
-  retention, write queues, and placement attempts independently. Advertised capacity is
-  advisory. Only actual admission reserves a slot.
+  retention, and write queues independently. The eligible peer list and the ingress deadline
+  bound placement attempts. Advertised capacity is advisory. Only actual admission reserves a slot.
 - **MESH-013 — Later Step placement.** Steps run within their Flow on its selected replica in the
   first delivery. Reuse the channel, correlation, admission, and lifetime boundaries for a
   later distinct Step invocation and handler.
@@ -74,7 +74,7 @@ resolution has a five-second limit. The application passes its arguments to ordi
 | `meshId` | Mesh authority ID. It matches the ID in the local certificate. |
 | `listenEndpoint`, `advertisedEndpoint` | Objects with hostname or IP `host` and integer `port`. The first binds the local socket. Peers dial the second. |
 | `bootstrapEndpoints` | List of endpoints in the same form. |
-| `flowCapacity` | Positive integer. Execution slots on this replica, shared by local requests and work accepted from peers. |
+| `flowCapacity` | Positive integer. Execution slots on this replica, shared by local and received Flows. Peers learn this capacity at join. |
 | `offloadFlow` | Optional compiled Trigger ID. For the pilot, configure the same ID on participating replicas. Omission leaves the replica in membership-only mode. |
 | `identityStore`, `trustStore` | Objects with PKCS12 `path` and `passwordFile`. Relative paths resolve from the configuration file's directory. |
 
@@ -95,7 +95,7 @@ message. Invocation IDs correlate responses that can complete out of order on th
 | Message | Content |
 | --- | --- |
 | `hello` | `type` is `hello.v1`. Both replicas send `logicalBuildId`, `meshId`, `replicaId`, and `incarnationId`. |
-| `state` | `type` is `state`. Exchanged once per join. Carries `status` (`starting`, `ready`, or `draining`), `advertisedEndpoint`, `availableFlowSlots`, `offloadFlow` (a Trigger ID or `null`), and `peerHints`. |
+| `state` | `type` is `state`. Exchanged once per join. Carries `status` (`starting`, `ready`, or `draining`), `advertisedEndpoint`, configured `flowCapacity`, `availableFlowSlots`, `offloadFlow` (a Trigger ID or `null`), and `peerHints`. In state and heartbeats, available slots must be in the range from zero to the joined capacity. |
 | `heartbeat` | `type` is `heartbeat`. Carries only `status` and `availableFlowSlots` after the initial state exchange. |
 | `invoke` | Compiled continuation, canonical input, and invocation ID. The invocation ID correlates all messages for the call. `admissionNanos` is a ten-digit decimal string (up to five seconds) stamped when the writer is ready. |
 | `refused` | Terminal before admission. Structured reason includes build mismatch, saturation, drain, ineligibility, or expiry. |
@@ -168,26 +168,34 @@ host-specific resources stay local. General host-capability declarations belong 
 Share one configured execution pool between local and remote work. Check admission before
 consuming a permit and refuse without queuing. Each `invoke` receives only its terminal
 `refused` or `outcome`. Ingress holds no execution permit while placing or waiting for remote
-work. Permit at most three sequential remote attempts, excluding the local attempt. Only ingress
-can place an invocation.
+work. Only ingress can place an invocation. It takes one snapshot of eligible peers and tries
+them sequentially within the original deadline.
 
 The configured pilot uses a five-second admission and reply budget and a two-second write bound.
-Ingress caps pending offloads at 12 per replica independently of `flowCapacity` to bound retained
-data. The deployment selects one Flow with equivalent resources across its replicas.
-Ingress filters for the advertised Flow before counting attempts. Rank ready peers by advertised
+Each ingress limits pending offloads to the sum of the configured capacities of its connected,
+ready peers that accept its selected Flow. One request counts once across all attempts. If that
+sum falls, existing calls finish under their original deadlines. New offloads are refused while
+the pending count is at or above the current sum. Each receiver admits work against its own
+execution slots, including work sent by other ingress replicas.
+The deployment selects one Flow with equivalent resources across its replicas.
+Ingress filters for the advertised Flow before ranking candidates. Rank ready peers by advertised
 free slots, including peers that reported zero. The receiver checks its current capacity on arrival.
 Each session reads one frame at a time. The peer and handshake limits bound the number of readers.
-The receiver refuses a new invocation when its separate retained-input budget is full.
+The replica shares one retained-input budget across its peer connections, sized at `flowCapacity`
+times the maximum data-frame body size. Each incoming invocation reserves its encoded body size
+before admission. The receiver refuses the invocation if it cannot reserve those bytes.
 
-Each joined connection has one FIFO writer. Bound it to two invocation writes, two terminal
-replies, 12 early refusals, and one heartbeat, including frames in progress.
+Each joined connection has one FIFO writer. The destination's configured capacity bounds outstanding
+invocation writes to that peer. The local execution capacity bounds outstanding terminal replies.
+The writer also allows 100 early refusals and one heartbeat. These limits include frames in progress.
 Reserve a terminal reply before taking a remote execution slot. Refuse before execution if
 either reservation is unavailable. Return the execution slot when execution exits and any timely
 reply has been handed to the writer. The writer returns a queued reply reservation when it sends,
 expires, or drops the frame.
 
-Prepare input after reserving a writer buffer. Keep at most one prepared frame per pending
-offload. Reuse it across attempts and stamp the remaining duration before each write.
+Prepare input after reserving a writer buffer. Release the invocation write slot when the writer
+finishes or drops the frame, even if the caller is still waiting for a reply. Keep at most one
+prepared frame per pending offload. Reuse it across attempts and stamp the remaining duration before each write.
 
 The reader queues early refusals and keeps reading. A worker that the application declines
 hands its refusal to the writer before releasing its slot.
@@ -263,7 +271,7 @@ reach replicas directly or through a deployment-provided reverse proxy.
 | MESH-005/007 | Join equivalent macOS and Linux/ARM packages. Execute an eligible Flow and exercise an ineligible host-specific target. |
 | MESH-006/007/012 | Exercise UTF-8, byte, node, and depth limits, aggregate outcomes, and simultaneous slow frames. Verify early rejection, bounded memory, and recovery. |
 | MESH-008/009 | While A is saturated, send an HTTP request directly to A. B executes the eligible Flow and returns one terminal outcome. A completes one original response with the same result as local execution. Saturate B with local and remote work and verify immediate refusal. With A below capacity, verify local source responses through peer stall, disconnect, and reconnect. |
-| MESH-010/011 | Verify a third eligible peer can return the outcome after two explicit refusals within the original deadline. Exercise disconnect after possible admission, late results, and drain. Verify continued receiver execution after reply expiry or ingress loss and no replay. |
+| MESH-010/011 | Verify a fourth eligible peer can return the outcome after three explicit refusals within the original deadline. Exercise disconnect after possible admission, late results, and drain. Verify continued receiver execution after reply expiry or ingress loss and no replay. |
 | MESH-013 | Complete concurrent Flow invocations out of order on one channel. Exercise Step invocation only at its later milestone. |
 
 Run the fixed-peer proof on a compatible installed Java runtime. Use

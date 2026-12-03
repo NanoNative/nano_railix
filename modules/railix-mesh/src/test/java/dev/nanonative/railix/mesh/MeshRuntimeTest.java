@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -60,6 +61,7 @@ class MeshRuntimeTest {
                     "incarnationId", RailixValue.string(INCARNATION.toString()),
                     "status", RailixValue.string("ready"),
                     "advertisedEndpoint", ENDPOINT.value(),
+                    "flowCapacity", RailixValue.number(1),
                     "availableFlowSlots", RailixValue.number(1),
                     "offloadFlow", RailixValue.string(FLOW)
             )))), mesh.status().values().get("peers"));
@@ -73,7 +75,7 @@ class MeshRuntimeTest {
     void placementStopsAfterPossibleAdmission() throws Exception {
         final List<PeerRef> attempted = new ArrayList<>();
         final List<Boolean> acknowledged = new ArrayList<>();
-        try (MeshRuntime mesh = open(MeshRuntimeTest::joinFourPeers, target -> {
+        try (MeshRuntime mesh = open(MeshRuntimeTest::joinPlacementPeers, target -> {
             attempted.add(target);
             return target.equals(peer(4)) ? NOT_ADMITTED : UNCERTAIN;
         })) {
@@ -86,15 +88,53 @@ class MeshRuntimeTest {
     }
 
     @Test
-    void placementTriesAtMostThreeRankedPeers() throws Exception {
+    void placementCanReachTheFourthPeerAfterThreeRefusals() throws Exception {
         final List<PeerRef> attempted = new ArrayList<>();
-        try (MeshRuntime mesh = open(MeshRuntimeTest::joinFourPeers, peer -> {
-            attempted.add(peer);
-            return NOT_ADMITTED;
+        final List<Boolean> acknowledged = new ArrayList<>();
+        try (MeshRuntime mesh = open(MeshRuntimeTest::joinPlacementPeers, target -> {
+            attempted.add(target);
+            return target.equals(peer(1)) ? new OffloadResult.Completed(OUTCOME) : NOT_ADMITTED;
         })) {
             mesh.start();
-            offload(mesh, ignored -> fail("A refusal counted as an offload."));
-            assertEquals(List.of(peer(4), peer(3), peer(2)), attempted);
+            assertEquals(OUTCOME, offload(mesh, acknowledged::add));
+            assertEquals(List.of(peer(4), peer(3), peer(2), peer(1)), attempted);
+            assertEquals(List.of(true), acknowledged);
+        }
+    }
+
+    @Test
+    void pendingOffloadsFollowMembershipEvenWhileAnEarlierCallIsWaiting() throws Exception {
+        final AtomicReference<Callbacks> membership = new AtomicReference<>();
+        final CompletableFuture<PeerRef> firstAttempt = new CompletableFuture<>();
+        final CompletableFuture<OffloadResult> finishFirst = new CompletableFuture<>();
+        try (var threads = Executors.newVirtualThreadPerTaskExecutor();
+             MeshRuntime mesh = open(membership::set, target -> {
+                 if (firstAttempt.complete(target)) {
+                     return finishFirst.join();
+                 }
+                 return new OffloadResult.Completed(OUTCOME);
+             })) {
+            mesh.start();
+            final Callbacks peers = membership.get();
+            assertTrue(peers.peerUpdated().test(peer(1), ready(1)));
+            // This caller holds the local slot and waits for its first offload.
+            final Future<RunResult> first = threads.submit(() -> offload(mesh, ignored -> {}));
+            try {
+                assertEquals(peer(1), firstAttempt.get(2, SECONDS));
+                assertInstanceOf(RunResult.Rejected.class, placeWhileLocalSlotIsBusy(mesh, ignored -> {}));
+                assertTrue(peers.peerUpdated().test(peer(2), ready(Integer.MAX_VALUE)));
+                assertEquals(OUTCOME, placeWhileLocalSlotIsBusy(mesh, ignored -> {}));
+                peers.peerLeft().accept(peer(1));
+                assertTrue(peers.peerUpdated().test(peer(3), ready(1)));
+                assertTrue(peers.peerUpdated().test(peer(2), new PeerStatus(INCARNATION, PeerStatus.Phase.DRAINING,
+                        ENDPOINT, Integer.MAX_VALUE, 0, Optional.of(FLOW))));
+                // Peer 3 is ready, but the earlier pending call still counts against its one slot.
+                assertInstanceOf(RunResult.Rejected.class, placeWhileLocalSlotIsBusy(mesh, ignored -> {}));
+            } finally {
+                finishFirst.complete(new OffloadResult.Completed(OUTCOME));
+            }
+            assertEquals(OUTCOME, first.get(2, SECONDS));
+            assertEquals(OUTCOME, offload(mesh, ignored -> {}));
         }
     }
 
@@ -181,16 +221,22 @@ class MeshRuntimeTest {
 
     private static RunResult offload(final MeshRuntime mesh, final Consumer<Boolean> acknowledged) {
         return mesh.place(FLOW, 0, () -> RailixValue.object(Map.of()),
-                () -> mesh.place(FLOW, 0, () -> RailixValue.object(Map.of()),
-                        () -> fail("Ran locally while the only slot was reserved."), acknowledged),
+                () -> placeWhileLocalSlotIsBusy(mesh, acknowledged),
                 ignored -> fail("Offloaded while the local slot was free."));
     }
 
-    private static void joinFourPeers(final Callbacks callbacks) {
+    private static RunResult placeWhileLocalSlotIsBusy(final MeshRuntime mesh, final Consumer<Boolean> acknowledged) {
+        return mesh.place(FLOW, 0, () -> RailixValue.object(Map.of()),
+                () -> fail("Ran locally while the only slot was reserved."), acknowledged);
+    }
+
+    private static void joinPlacementPeers(final Callbacks callbacks) {
         // Join order differs from both UUID order and descending capacity.
         for (final int replica : List.of(2, 4, 1, 3)) {
             assertTrue(callbacks.peerUpdated().test(peer(replica), ready(replica)));
         }
+        final PeerStatus membershipOnly = new PeerStatus(INCARNATION, PeerStatus.Phase.READY, ENDPOINT, 5, 5, Optional.empty());
+        assertTrue(callbacks.peerUpdated().test(peer(5), membershipOnly));
     }
 
     private static PeerRef peer(final int replica) {
@@ -198,6 +244,6 @@ class MeshRuntimeTest {
     }
 
     private static PeerStatus ready(final int slots) {
-        return new PeerStatus(INCARNATION, PeerStatus.Phase.READY, ENDPOINT, slots, Optional.of(FLOW));
+        return new PeerStatus(INCARNATION, PeerStatus.Phase.READY, ENDPOINT, slots, slots, Optional.of(FLOW));
     }
 }

@@ -33,7 +33,7 @@ sequenceDiagram
     end
 ```
 
-Initial state also carries the advertised mesh address and offload Flow. An identity
+Initial state also carries the advertised mesh address, configured execution capacity and offload Flow. An identity
 or build mismatch closes the connection before state is exchanged. A duplicate closes while the
 agreed socket stays available for offloads. A disconnect or heartbeat timeout removes the peer.
 Failed attempts to a configured seed are retried with backoff.
@@ -71,8 +71,8 @@ sequenceDiagram
     A-->>Client: Complete the original HTTP request
 ```
 
-After a refusal, A can try another eligible peer. A can try up to three peers within the
-original deadline.
+After a refusal, A can try the next peer in its ranked list. It tries each eligible peer
+at most once within the original deadline.
 If B may already have admitted the Flow and A loses the connection or runs out of time, A
 reports uncertain completion and stops retrying.
 
@@ -170,9 +170,10 @@ network or VPN.
 To enable the offload pilot, set `offloadFlow` to the same Trigger node ID in both replicas'
 mesh JSON. Choose a Flow whose Steps can use equivalent resources on either host. Set
 `flowCapacity` to the number of Flows each replica can execute at once, including work it accepts
-from peers. With one slot on each of three replicas, A can run one request locally and offload
-two more to B and C. A can have up to 12 offloads in flight. The HTTP Trigger responds with
-503 when that limit is reached or no eligible replica admits the Flow.
+from peers. A can have as many outbound offloads pending as its ready, eligible peers have
+configured execution slots in total. For example, with one slot on A, one on B and eight on C,
+A can run one request and offload nine more if B and C have room. If other callers occupy those
+slots, a receiver can refuse and A can try the next peer within the same deadline.
 
 The [mesh specification](specs/mesh.md) defines the runtime contract. [ADR 0024](adr/0024-optional-mesh-module-and-peer-channel.md)
 explains the architecture. The [roadmap](roadmap.md#7-decentralised-execution-state-sharding-and-replication)

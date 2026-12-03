@@ -272,33 +272,37 @@ final class RailixMeshPackageIT {
     }
 
     @Test
-    void offloadsToTwoPeersWhileTheIngressExecutionSlotIsBusy() throws Exception {
+    void oneSlotIngressCanOffloadNineRequestsAcrossTwoPeers() throws Exception {
         withOffloadPair(pair -> {
             final UUID thirdId = new UUID(0, 2);
             final Path thirdConfig = joiningConfiguration("third-offload-peer", thirdId, pair.seedMeshPort());
-            configureOffload(thirdConfig, 1);
+            configureOffload(thirdConfig, 8);
             final Process third = launch(pair.jar(), "third-offload-peer", thirdConfig);
             try {
-                final ObservationServer.Connection firstPeer = connection(pair.peerProcess(), "peer");
-                final ObservationServer.Connection secondPeer = connection(third, "third-offload-peer");
                 await(() -> assertThat(status(pair.client(), pair.seedObservation()).getAsJsonArray("peers").asList())
                         .extracting(peer -> peer.getAsJsonObject().get("replicaId").getAsString())
                         .containsExactlyInAnyOrder(PEER.toString(), thirdId.toString()));
 
                 final CompletableFuture<HttpResponse<String>> local = pair.request(pair.seed(), "local");
                 assertThat(pair.arrivals().poll(5, TimeUnit.SECONDS)).isEqualTo("local");
-                final CompletableFuture<HttpResponse<String>> first = pair.request(pair.seed(), "first offload");
-                assertThat(pair.arrivals().poll(4, TimeUnit.SECONDS)).isEqualTo("first offload");
-                final CompletableFuture<HttpResponse<String>> second = pair.request(pair.seed(), "second offload");
-                assertThat(pair.arrivals().poll(4, TimeUnit.SECONDS)).isEqualTo("second offload");
+                final List<CompletableFuture<HttpResponse<String>>> offloads = new ArrayList<>();
+                for (int i = 0; i < 9; i++) {
+                    offloads.add(pair.request(pair.seed(), "offload-" + i));
+                }
+                for (int i = 0; i < offloads.size(); i++) {
+                    assertThat(pair.arrivals().poll(4, TimeUnit.SECONDS)).startsWith("offload-");
+                }
+                final HttpResponse<String> refused = pair.request(pair.seed(), "excess").get(4, TimeUnit.SECONDS);
+                assertThat(refused.statusCode()).as(refused.body()).isEqualTo(503);
+                assertThat(refused.body()).contains("APPLICATION_SOURCE_INACTIVE");
                 pair.release().countDown();
 
                 assertFlowResponse(local.get(5, TimeUnit.SECONDS), "local");
-                assertFlowResponse(first.get(5, TimeUnit.SECONDS), "first offload");
-                assertFlowResponse(second.get(5, TimeUnit.SECONDS), "second offload");
-                assertSingleFlowExecution(pair.client(), pair.seedObservation(), 0, 2, 0);
-                assertSingleFlowExecution(pair.client(), firstPeer, 0, 0, 0);
-                assertSingleFlowExecution(pair.client(), secondPeer, 0, 0, 0);
+                for (int i = 0; i < offloads.size(); i++) {
+                    assertFlowResponse(offloads.get(i).get(5, TimeUnit.SECONDS), "offload-" + i);
+                }
+                assertThat(pair.arrivals()).isEmpty();
+                assertSingleFlowExecution(pair.client(), pair.seedObservation(), 0, offloads.size(), 0);
             } finally {
                 pair.release().countDown();
                 stop(third);
@@ -326,7 +330,7 @@ final class RailixMeshPackageIT {
     }
 
     @Test
-    void skipsIneligiblePeersBeforeCountingOffloadAttempts() throws Exception {
+    void retriesEligiblePeersAfterExplicitRefusals() throws Exception {
         withOffloadPair(pair -> {
             final UUID membershipId = new UUID(0, 4);
             final UUID firstPeer = new UUID(0, 2);
@@ -423,7 +427,7 @@ final class RailixMeshPackageIT {
                                  final OffloadScenario scenario) throws Exception {
         final BlockingQueue<String> arrivals = new LinkedBlockingQueue<>();
         final CountDownLatch release = new CountDownLatch(1);
-        final HttpServer upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 4);
+        final HttpServer upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         try (ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor();
              HttpClient client = HttpClient.newHttpClient()) {
             upstream.setExecutor(workers);

@@ -8,7 +8,6 @@ import dev.nanonative.railix.mesh.PeerEndpoint;
 import dev.nanonative.railix.mesh.PeerStatus;
 
 import java.io.IOException;
-import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -24,14 +23,13 @@ final class PeerProtocol {
     private static final Set<String> HELLO_FIELDS = Set.of(
             "type", "logicalBuildId", "meshId", "replicaId", "incarnationId");
     private static final Set<String> STATE_FIELDS = Set.of(
-            "type", "status", "advertisedEndpoint", "availableFlowSlots", "peerHints", "offloadFlow");
+            "type", "status", "advertisedEndpoint", "flowCapacity", "availableFlowSlots", "peerHints", "offloadFlow");
     private static final Set<String> HEARTBEAT_FIELDS = Set.of("type", "status", "availableFlowSlots");
     private static final RailixValue.ArrayValue NO_PEER_HINTS = RailixValue.array(List.of());
     private static final Map<String, PeerStatus.Phase> PEER_PHASES = Map.of(
             PeerStatus.Phase.STARTING.label(), PeerStatus.Phase.STARTING,
             PeerStatus.Phase.READY.label(), PeerStatus.Phase.READY,
             PeerStatus.Phase.DRAINING.label(), PeerStatus.Phase.DRAINING);
-    private static final BigDecimal MAX_INTEGER = BigDecimal.valueOf(Integer.MAX_VALUE);
     private static final int LIMIT = PeerFrames.MAX_CONTROL_BODY_BYTES;
 
     private PeerProtocol() {
@@ -65,12 +63,13 @@ final class PeerProtocol {
     }
 
     static byte[] state(final PeerEndpoint advertised, final int flowCapacity, final String status,
-                        final RailixValue offloadFlow) {
+                        final int availableFlowSlots, final RailixValue offloadFlow) {
         return encode(RailixValue.object(Map.of(
                 "type", RailixValue.string("state"),
                 "status", RailixValue.string(status),
                 "advertisedEndpoint", advertised.value(),
-                "availableFlowSlots", RailixValue.number(flowCapacity), "offloadFlow", offloadFlow,
+                "flowCapacity", RailixValue.number(flowCapacity),
+                "availableFlowSlots", RailixValue.number(availableFlowSlots), "offloadFlow", offloadFlow,
                 "peerHints", NO_PEER_HINTS
         )));
     }
@@ -95,15 +94,18 @@ final class PeerProtocol {
         if (!fields.keySet().equals(STATE_FIELDS)
                 || !"state".equals(text(fields.get("type")))
                 || phase == null
+                || !(fields.get("flowCapacity") instanceof RailixValue.NumberValue capacity)
+                || !MeshUtil.isIntegerInRange(capacity.value(), 1, Integer.MAX_VALUE)
                 || !(fields.get("availableFlowSlots") instanceof RailixValue.NumberValue slots)
-                || !isNonNegativeInt(slots)
+                || !MeshUtil.isIntegerInRange(slots.value(), 0, capacity.value().intValue())
                 || (!(flow instanceof RailixValue.NullValue) && !MeshUtil.isFlowId(flowId))
                 || !NO_PEER_HINTS.equals(fields.get("peerHints"))) {
             return Optional.empty();
         }
         final Optional<String> offloadFlow = flowId.isEmpty() ? Optional.empty() : Optional.of(flowId);
         return PeerEndpoint.read(fields.get("advertisedEndpoint"))
-                .map(endpoint -> new PeerStatus(incarnationId, phase, endpoint, slots.value().intValue(), offloadFlow));
+                .map(endpoint -> new PeerStatus(incarnationId, phase, endpoint, capacity.value().intValue(),
+                        slots.value().intValue(), offloadFlow));
     }
 
     static Optional<PeerStatus> applyHeartbeat(final RailixValue.ObjectValue heartbeat, final PeerStatus previous) {
@@ -113,7 +115,7 @@ final class PeerProtocol {
                 || !HEARTBEAT_TYPE.equals(text(fields.get("type")))
                 || phase == null
                 || !(fields.get("availableFlowSlots") instanceof RailixValue.NumberValue slots)
-                || !isNonNegativeInt(slots)) {
+                || !MeshUtil.isIntegerInRange(slots.value(), 0, previous.flowCapacity())) {
             return Optional.empty();
         }
         final int available = slots.value().intValue();
@@ -121,7 +123,7 @@ final class PeerProtocol {
             return Optional.of(previous);
         }
         return Optional.of(new PeerStatus(previous.incarnationId(), phase, previous.advertisedEndpoint(),
-                available, previous.offloadFlow()));
+                previous.flowCapacity(), available, previous.offloadFlow()));
     }
 
     static Optional<RailixValue.ObjectValue> read(final PeerChannel channel) throws IOException, InterruptedException {
@@ -157,9 +159,6 @@ final class PeerProtocol {
     }
 
     static boolean isNonNegativeInt(final RailixValue.NumberValue number) {
-        final BigDecimal decimal = number.value();
-        return decimal.signum() >= 0
-                && decimal.compareTo(MAX_INTEGER) <= 0
-                && decimal.stripTrailingZeros().scale() <= 0;
+        return MeshUtil.isIntegerInRange(number.value(), 0, Integer.MAX_VALUE);
     }
 }

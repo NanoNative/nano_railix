@@ -1,10 +1,13 @@
 package dev.nanonative.railix.mesh;
 
+import java.math.BigDecimal;
 import java.net.Inet6Address;
 import java.net.InetAddress;
 
-/** Validates and parses text used in mesh configuration and peer messages. */
+/** Validates and parses values used in mesh configuration and peer messages. */
 public final class MeshUtil {
+    /** Length of a canonical UUID. */
+    public static final int UUID_TEXT_LENGTH = 36;
     /** Number of digits in an admission budget on the wire. */
     public static final int ADMISSION_BUDGET_DIGITS = 10;
 
@@ -12,11 +15,23 @@ public final class MeshUtil {
     }
 
     /**
+     * @param value decimal to check
+     * @param lower inclusive lower bound
+     * @param upper inclusive upper bound
+     * @return whether the value is a whole number within those bounds
+     */
+    public static boolean isIntegerInRange(final BigDecimal value, final int lower, final int upper) {
+        return value.compareTo(BigDecimal.valueOf(lower)) >= 0
+                && value.compareTo(BigDecimal.valueOf(upper)) <= 0
+                && value.stripTrailingZeros().scale() <= 0;
+    }
+
+    /**
      * @param text the identifier text
      * @return whether the text is a UUID in lowercase, hyphenated form
      */
     public static boolean isCanonicalUuid(final String text) {
-        if (text.length() != 36) {
+        if (text.length() != UUID_TEXT_LENGTH) {
             return false;
         }
         for (int index = 0; index < text.length(); index++) {
@@ -50,45 +65,59 @@ public final class MeshUtil {
         return true;
     }
 
-    static boolean hasDottedIpv4Format(final String host) {
+    /**
+     * @param host an ASCII host name that has already passed endpoint length and DNS syntax checks
+     * @return whether a four-part decimal name fits the IPv4 limits, or true for other DNS names
+     */
+    public static boolean fitsIpv4Limits(final String host) {
         int dots = 0;
-        boolean hasDigit = false;
+        int octet = 0;
+        boolean partHasDigit = false;
+        // The JDK accepts leading zeroes in decimal octets within a 15-character literal.
+        boolean withinLimits = host.length() <= 15;
         for (int index = 0; index < host.length(); index++) {
             final char character = host.charAt(index);
             if (isAsciiDigit(character)) {
-                hasDigit = true;
-            } else if (character == '.' && hasDigit && dots < 3) {
+                partHasDigit = true;
+                if (withinLimits) {
+                    octet = octet * 10 + (character - '0');
+                    withinLimits = octet <= 255;
+                }
+            } else if (character == '.' && partHasDigit && dots < 3) {
                 dots++;
-                hasDigit = false;
+                octet = 0;
+                partHasDigit = false;
             } else {
-                return false;
+                return true;
             }
         }
-        return hasDigit && dots == 3;
+        final boolean dottedIpv4 = dots == 3 && partHasDigit;
+        return !dottedIpv4 || withinLimits;
     }
 
     static boolean isIpv6Literal(final String host) {
-        final String text = host.startsWith("[") && host.endsWith("]") ? host.substring(1, host.length() - 1) : host;
-        final int zone = text.indexOf('%');
-        final int addressEnd = zone < 0 ? text.length() : zone;
-        if (addressEnd == 0) {
-            return false;
-        }
-        for (int index = 0; index < addressEnd; index++) {
-            final char character = text.charAt(index);
-            final boolean hex = isAsciiDigit(character) || (character >= 'a' && character <= 'f')
-                    || (character >= 'A' && character <= 'F');
-            if (!hex && character != ':' && character != '.') {
+        final String literal = host.startsWith("[") && host.endsWith("]")
+                ? host.substring(1, host.length() - 1) : host;
+        int addressEnd = 0;
+        while (addressEnd < literal.length()) {
+            final char character = literal.charAt(addressEnd);
+            if (character == '%') {
+                break;
+            }
+            if (character >= 0x7f || character == '[' || character == ']') {
                 return false;
             }
+            addressEnd++;
         }
+        final boolean hasZone = addressEnd < literal.length();
         // A zone can name an interface that exists only on the remote host.
-        if (zone >= 0 && !isIpv6Zone(text, zone + 1)) {
+        if (addressEnd == 0 || (hasZone && !isIpv6Zone(literal, addressEnd + 1))) {
             return false;
         }
         try {
-            final InetAddress address = Inet6Address.ofLiteral(zone < 0 ? text : text.substring(0, zone));
-            return zone < 0 || address instanceof Inet6Address;
+            final InetAddress parsed = Inet6Address.ofLiteral(literal.substring(0, addressEnd));
+            // The above returns an IPv4 address for an IPv4-mapped literal, which cannot carry a zone.
+            return !hasZone || parsed instanceof Inet6Address;
         } catch (final IllegalArgumentException invalid) {
             return false;
         }

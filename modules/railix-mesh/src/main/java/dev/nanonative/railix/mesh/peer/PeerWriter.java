@@ -5,21 +5,19 @@ import java.util.ArrayDeque;
 import java.util.List;
 import java.util.concurrent.ScheduledExecutorService;
 
-/** Owns the bounded FIFO for all frames after a peer has joined. */
+/** Owns the FIFO after join. Each frame holds its write permit until completion or removal. */
 final class PeerWriter implements AutoCloseable {
     private final PeerChannel channel;
     private final ScheduledExecutorService timers;
     private final Runnable abort;
-    private final int capacity;
     private final ArrayDeque<PeerWrite> pending = new ArrayDeque<>();
     private final Thread worker;
     private boolean closed;
 
-    PeerWriter(final PeerChannel channel, final ScheduledExecutorService timers, final Runnable abort, final int capacity) {
+    PeerWriter(final PeerChannel channel, final ScheduledExecutorService timers, final Runnable abort) {
         this.channel = channel;
         this.timers = timers;
         this.abort = abort;
-        this.capacity = capacity;
         worker = Thread.ofVirtual().name("railix-mesh-peer-writer").unstarted(this::run);
     }
 
@@ -28,7 +26,7 @@ final class PeerWriter implements AutoCloseable {
     }
 
     synchronized boolean offer(final PeerWrite write) {
-        if (closed || pending.size() == capacity) {
+        if (closed) {
             return false;
         }
         pending.addLast(write);

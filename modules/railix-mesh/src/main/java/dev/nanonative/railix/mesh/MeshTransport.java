@@ -43,7 +43,7 @@ record MeshTransport(UUID replicaId, Runnable start, PrepareOffload prepareOfflo
     record PeerRef(UUID replicaId, long generation) {}
 
     /** The transport publishes validated status for its active joins. An update returns whether it was accepted. */
-    record Callbacks(Supplier<PeerStatus.Availability> advertise, Function<FlowContinuation, Optional<AdmittedFlow>> admit,
+    record Callbacks(Supplier<ReplicaAvailability> advertise, Function<FlowContinuation, Optional<AdmittedFlow>> admit,
                      BooleanSupplier acceptingPeers, BiPredicate<PeerRef, PeerStatus> peerUpdated,
                      Consumer<PeerRef> peerLeft, Consumer<String> rejected) {}
 }

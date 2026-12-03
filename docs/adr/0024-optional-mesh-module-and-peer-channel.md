@@ -248,6 +248,21 @@ establishes the advertised endpoint and offload Flow for the life of the connect
 heartbeats carry readiness and available slots. Rejoins validate fresh initial state. The logical
 check rejects incompatible mesh artifacts during hello.
 
+## 2026-12-03 — Outbound Flow capacity and peer retries
+
+Each pending call holds request data at ingress while it waits for a peer reply. It sizes this
+limit from the combined configured execution capacity of the ready peers eligible for the Flow.
+This lets a small ingress use a larger set of workers. It also means the amount of data an
+ingress can retain grows as workers join. A receiver owns its execution permits even when
+several ingress replicas see the same free slots.
+
+Advertise configured capacity once at join. Use free slots from heartbeats to rank peers.
+A heartbeat already reflects its own in-flight requests.
+
+Ingress may try each eligible peer in its ranked snapshot once within the original deadline.
+The connected-peer limit bounds that list. A fourth peer can accept after three refusals.
+Possible delivery without an outcome still ends placement immediately with uncertain completion.
+
 ## Relationship To ADR 0013
 
 This ADR amends [ADR 0013](0013-small-java-product-boundary.md) on the size of the production

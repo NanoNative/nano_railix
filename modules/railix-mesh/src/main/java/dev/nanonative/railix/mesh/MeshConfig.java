@@ -13,7 +13,6 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.OptionalInt;
 import java.util.Set;
 import java.util.UUID;
 
@@ -64,8 +63,8 @@ record MeshConfig(UUID meshId, PeerEndpoint listen, PeerEndpoint advertised, Lis
                 .flatMap(Optional::stream)
                 .distinct()
                 .toList();
-        final OptionalInt capacity = PeerEndpoint.integer(values.get("flowCapacity"), 1, Integer.MAX_VALUE);
-        if (capacity.isEmpty()) {
+        if (!(values.get("flowCapacity") instanceof RailixValue.NumberValue capacity)
+                || !MeshUtil.isIntegerInRange(capacity.value(), 1, Integer.MAX_VALUE)) {
             throw new IOException(MeshErrors.INVALID_FLOW_CAPACITY);
         }
         final Path directory = path.toAbsolutePath().getParent();
@@ -80,7 +79,7 @@ record MeshConfig(UUID meshId, PeerEndpoint listen, PeerEndpoint advertised, Lis
         } else {
             throw new IOException(MeshErrors.INVALID_OFFLOAD_FLOW);
         }
-        return new MeshConfig(UUID.fromString(id.value()), listen, advertised, bootstrap, capacity.getAsInt(),
+        return new MeshConfig(UUID.fromString(id.value()), listen, advertised, bootstrap, capacity.value().intValue(),
                 identity, trust, offloadFlow);
     }
 }

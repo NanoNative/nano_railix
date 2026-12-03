@@ -21,6 +21,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -30,19 +31,18 @@ import static dev.nanonative.railix.mesh.OffloadResult.Incomplete.UNCERTAIN;
 
 /** Correlates calls on one authenticated peer channel. The session reader owns incoming frames. */
 public final class PeerFlowCalls implements AutoCloseable {
-    private static final int MAX_INVOCATION_WRITES = 2;
-    private static final int MAX_PENDING_REPLIES = 2;
-    private static final int MAX_PENDING_REFUSALS = 12;
+    private static final int MAX_PENDING_REFUSALS = 100;
     private static final Set<String> REFUSALS = Set.of("build-mismatch", "expired", "unavailable");
 
     private final PeerChannel channel;
     private final Runnable abort;
     private final String build;
     private final Function<FlowContinuation, Optional<AdmittedFlow>> admit;
-    private final Semaphore retainedBytes;
+    private final AtomicLong remainingInputBytes;
+    private final int flowCapacity;
     private final PeerWriter writer;
-    private final Semaphore invocationWrites = new Semaphore(MAX_INVOCATION_WRITES);
-    private final Semaphore replies = new Semaphore(MAX_PENDING_REPLIES);
+    private final Semaphore invocationWrites = new Semaphore(0);
+    private final Semaphore replies;
     private final Semaphore refusals = new Semaphore(MAX_PENDING_REFUSALS);
     private final Semaphore heartbeats = new Semaphore(1);
     private final Map<String, OutgoingCall> outgoing = new ConcurrentHashMap<>();
@@ -51,18 +51,20 @@ public final class PeerFlowCalls implements AutoCloseable {
 
     PeerFlowCalls(final PeerChannel channel, final Runnable abort, final String build,
                   final Function<FlowContinuation, Optional<AdmittedFlow>> admit,
-                  final ScheduledExecutorService timers, final Semaphore retainedBytes) {
+                  final ScheduledExecutorService timers, final int flowCapacity, final AtomicLong remainingInputBytes) {
         this.channel = channel;
         this.abort = abort;
         this.build = build;
         this.admit = admit;
-        this.retainedBytes = retainedBytes;
-        writer = new PeerWriter(channel, timers, abort,
-                MAX_INVOCATION_WRITES + MAX_PENDING_REPLIES + MAX_PENDING_REFUSALS + 1);
+        this.remainingInputBytes = remainingInputBytes;
+        this.flowCapacity = flowCapacity;
+        replies = new Semaphore(flowCapacity);
+        writer = new PeerWriter(channel, timers, abort);
     }
 
-    void startWriter() {
+    void startWriter(final int peerCapacity) {
         writer.start();
+        invocationWrites.release(peerCapacity);
     }
 
     /**
@@ -170,16 +172,33 @@ public final class PeerFlowCalls implements AutoCloseable {
     boolean receive(final PeerMessage message) {
         final Map<String, RailixValue> fields = message.value().values();
         final String id = PeerProtocol.text(fields.get("id"));
-        if (!MeshUtil.isCanonicalUuid(id)) {
+        final String type = PeerProtocol.text(fields.get("type"));
+        if (type.equals("invoke")) {
+            return MeshUtil.isCanonicalUuid(id) && receiveInvoke(id, message);
+        }
+        if (fields.size() != 3 || id.length() != MeshUtil.UUID_TEXT_LENGTH) {
             return false;
         }
-        return switch (PeerProtocol.text(fields.get("type"))) {
-            case "invoke" -> receiveInvoke(id, message);
-            case "outcome" -> fields.size() == 3 && receiveOutcome(id, fields.get("payload"));
-            case "refused" -> message.bodyBytes() <= PeerFrames.MAX_CONTROL_BODY_BYTES && fields.size() == 3
-                    && REFUSALS.contains(PeerProtocol.text(fields.get("reason"))) && receiveRefusal(id);
-            default -> false;
-        };
+        final OutgoingCall pending = outgoing.get(id);
+        switch (type) {
+            case "refused" -> {
+                if (message.bodyBytes() > PeerFrames.MAX_CONTROL_BODY_BYTES || !REFUSALS.contains(PeerProtocol.text(fields.get("reason")))) {
+                    return false;
+                }
+                if (pending != null) {
+                    pending.receive(NOT_ADMITTED);
+                    return true;
+                }
+            }
+            case "outcome" -> {
+                if (pending != null) {
+                    return receiveOutcome(pending, fields.get("payload"));
+                }
+            }
+            default -> { return false; }
+        }
+        // No call is waiting for this reply. Ignore it if the invocation ID is well formed.
+        return MeshUtil.isCanonicalUuid(id);
     }
 
     private boolean receiveInvoke(final String id, final PeerMessage message) {
@@ -188,63 +207,82 @@ public final class PeerFlowCalls implements AutoCloseable {
             return false;
         }
         if (!build.equals(PeerProtocol.text(fields.get(FlowWire.LOGICAL_BUILD_ID)))) {
-            return refuseInvocation(id, "build-mismatch");
+            refuseInvocation(id, "build-mismatch");
+            return true;
         }
-        if (incoming.contains(id)) {
+        if (!incoming.add(id)) {
             return false;
         }
-        final long remaining = FlowWire.admissionNanos(fields.get(FlowWire.ADMISSION_NANOS));
-        final String trigger = PeerProtocol.text(fields.get(FlowWire.TRIGGER));
-        if (remaining < 0 || trigger.isBlank()
-                || !(fields.get(FlowWire.TRIGGER_OUTCOME) instanceof RailixValue.NumberValue outcome)
-                || !PeerProtocol.isNonNegativeInt(outcome)
-                || !(fields.get(FlowWire.INPUT) instanceof RailixValue.ObjectValue input)
-                || input.values().containsKey("runtime") || !FlowWire.fitsInvocationLimits(input)) {
-            return false;
+        boolean started = false;
+        try {
+            final long remaining = FlowWire.admissionNanos(fields.get(FlowWire.ADMISSION_NANOS));
+            final String trigger = PeerProtocol.text(fields.get(FlowWire.TRIGGER));
+            if (remaining < 0 || trigger.isBlank()
+                    || !(fields.get(FlowWire.TRIGGER_OUTCOME) instanceof RailixValue.NumberValue outcome)
+                    || !PeerProtocol.isNonNegativeInt(outcome)
+                    || !(fields.get(FlowWire.INPUT) instanceof RailixValue.ObjectValue input)
+                    || input.values().containsKey("runtime") || !FlowWire.fitsInvocationLimits(input)) {
+                return false;
+            }
+            final long deadline = message.headerReceivedNanos() + remaining;
+            final FlowContinuation continuation = new FlowContinuation(trigger, outcome.value().intValue(), input);
+            started = tryStartIncoming(id, continuation, deadline, message.bodyBytes());
+            return true;
+        } finally {
+            if (!started) {
+                incoming.remove(id);
+            }
         }
-        final long deadline = message.headerReceivedNanos() + remaining;
-        final FlowContinuation continuation = new FlowContinuation(trigger, outcome.value().intValue(), input);
-        return admitIncoming(id, continuation, deadline, message.bodyBytes());
     }
 
-    private boolean admitIncoming(final String id, final FlowContinuation continuation,
-                                  final long deadline, final int reserved) {
-        if (!replies.tryAcquire()) {
-            return refuseInvocation(id, "unavailable");
-        }
-        if (!retainedBytes.tryAcquire(reserved)) {
-            replies.release();
-            return refuseInvocation(id, "unavailable");
+    private boolean tryStartIncoming(final String id, final FlowContinuation continuation,
+                                     final long deadline, final int reserved) {
+        if (!tryReserveReply(reserved)) {
+            refuseInvocation(id, "unavailable");
+            return false;
         }
         boolean started = false;
         try {
             if (deadline - System.nanoTime() <= 0) {
-                return refuseInvocation(id, "expired");
+                refuseInvocation(id, "expired");
+                return false;
             }
             final Optional<AdmittedFlow> flow = admit.apply(continuation);
             if (flow.isEmpty()) {
-                return refuseInvocation(id, "unavailable");
+                refuseInvocation(id, "unavailable");
+                return false;
             }
             startIncoming(id, flow.orElseThrow(), deadline, reserved);
             started = true;
             return true;
         } finally {
             if (!started) {
-                retainedBytes.release(reserved);
+                remainingInputBytes.addAndGet(reserved);
                 replies.release();
             }
         }
     }
 
+    private boolean tryReserveReply(final int inputBytes) {
+        if (!replies.tryAcquire()) {
+            return false;
+        }
+        final long before = remainingInputBytes.getAndAccumulate(inputBytes,
+                (available, requested) -> available >= requested ? available - requested : available);
+        if (before >= inputBytes) {
+            return true;
+        }
+        replies.release();
+        return false;
+    }
+
     private void startIncoming(final String id, final AdmittedFlow flow, final long deadline, final int reserved) {
         boolean started = false;
         try {
-            incoming.add(id);
             Thread.ofVirtual().name("railix-mesh-flow").start(() -> execute(id, flow, deadline, reserved));
             started = true;
         } finally {
             if (!started) {
-                incoming.remove(id);
                 flow.close();
             }
         }
@@ -266,7 +304,7 @@ public final class PeerFlowCalls implements AutoCloseable {
         } catch (final RuntimeException disconnected) {
             abort.run();
         } finally {
-            retainedBytes.release(reserved);
+            remainingInputBytes.addAndGet(reserved);
             if (!queued) {
                 releaseReply(id);
             }
@@ -292,19 +330,15 @@ public final class PeerFlowCalls implements AutoCloseable {
      * @throws InterruptedException if the drain is interrupted
      */
     public boolean awaitReplies(final long deadline) throws InterruptedException {
-        if (!replies.tryAcquire(MAX_PENDING_REPLIES,
+        if (!replies.tryAcquire(flowCapacity,
                 Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS)) {
             return false;
         }
-        replies.release(MAX_PENDING_REPLIES);
+        replies.release(flowCapacity);
         return true;
     }
 
-    private boolean receiveOutcome(final String id, final RailixValue payload) {
-        final OutgoingCall pending = outgoing.get(id);
-        if (pending == null) {
-            return true;
-        }
+    private static boolean receiveOutcome(final OutgoingCall pending, final RailixValue payload) {
         final Optional<RunResult> result = FlowWire.decodeOutcome(payload);
         if (result.isEmpty()) {
             return false;
@@ -313,18 +347,9 @@ public final class PeerFlowCalls implements AutoCloseable {
         return true;
     }
 
-    private boolean receiveRefusal(final String id) {
-        final OutgoingCall pending = outgoing.get(id);
-        if (pending != null) {
-            pending.receive(NOT_ADMITTED);
-        }
-        return true;
-    }
-
-    private boolean refuseInvocation(final String id, final String reason) {
-        queueControl(refusals, () -> PeerProtocol.refusal(id, reason));
+    private void refuseInvocation(final String id, final String reason) {
         // The session keeps reading even if the refusal queue was full.
-        return true;
+        queueControl(refusals, () -> PeerProtocol.refusal(id, reason));
     }
 
     private static long writeDeadline(final long deadline) {

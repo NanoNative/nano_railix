@@ -6,7 +6,7 @@ import dev.nanonative.railix.mesh.AdmittedFlow;
 import dev.nanonative.railix.mesh.MeshErrors;
 import dev.nanonative.railix.mesh.PeerEndpoint;
 import dev.nanonative.railix.mesh.PeerStatus;
-import dev.nanonative.railix.mesh.PeerStatus.Availability;
+import dev.nanonative.railix.mesh.ReplicaAvailability;
 
 import javax.net.ssl.SSLException;
 import java.io.IOException;
@@ -21,7 +21,6 @@ import java.util.UUID;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
-import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.LockSupport;
@@ -43,16 +42,17 @@ public final class PeerSession implements AutoCloseable {
     private final PeerEndpoint advertised;
     private final ScheduledThreadPoolExecutor deadlines = new ScheduledThreadPoolExecutor(
             1, Thread.ofVirtual().name("railix-mesh-flow-deadline").factory());
-    private final Semaphore retainedBytes = new Semaphore(2 * PeerFrames.MAX_DATA_BODY_BYTES);
+    private final int flowCapacity;
+    private final AtomicLong remainingInputBytes;
     private final RailixValue offloadFlow;
-    private final Supplier<Availability> advertise;
+    private final Supplier<ReplicaAvailability> advertise;
     private final Function<FlowContinuation, Optional<AdmittedFlow>> admit;
-    private Availability encodedAvailability;
+    private ReplicaAvailability encodedAvailability;
     private byte[] heartbeatBody;
 
     private PeerSession(final PeerTls tls, final UUID meshId, final String build,
-                        final PeerEndpoint advertised, final Optional<String> offloadFlow,
-                        final Supplier<Availability> advertise,
+                        final PeerEndpoint advertised, final int flowCapacity, final Optional<String> offloadFlow,
+                        final Supplier<ReplicaAvailability> advertise,
                         final Function<FlowContinuation, Optional<AdmittedFlow>> admit) {
         this.tls = tls;
         this.meshId = meshId;
@@ -60,6 +60,8 @@ public final class PeerSession implements AutoCloseable {
         final UUID incarnation = UUID.randomUUID();
         helloBody = PeerProtocol.hello(build, meshId, tls.replicaId(), incarnation);
         this.advertised = advertised;
+        this.flowCapacity = flowCapacity;
+        remainingInputBytes = new AtomicLong((long) flowCapacity * PeerFrames.MAX_DATA_BODY_BYTES);
         this.offloadFlow = offloadFlow.<RailixValue>map(RailixValue::string).orElseGet(RailixValue::nullValue);
         this.advertise = advertise;
         this.admit = admit;
@@ -71,6 +73,7 @@ public final class PeerSession implements AutoCloseable {
      * @param meshId mesh UUID required by certificates and hello messages
      * @param build logical build ID required in the peer hello
      * @param advertised endpoint announced to the peer
+     * @param flowCapacity configured execution slots on this replica
      * @param offloadFlow compiled Trigger this replica accepts from peers, if configured
      * @param identity local PKCS12 key store
      * @param identityPassword file containing the identity store password
@@ -81,24 +84,28 @@ public final class PeerSession implements AutoCloseable {
      * @return a session handler ready for incoming and outgoing connections
      * @throws IOException if a credential file cannot be read
      * @throws GeneralSecurityException if the credentials or trust material are invalid
+     * @throws IllegalArgumentException if flowCapacity is less than one
      */
     public static PeerSession open(final UUID meshId, final String build, final PeerEndpoint advertised,
-                                   final Optional<String> offloadFlow,
+                                   final int flowCapacity, final Optional<String> offloadFlow,
                                    final Path identity, final Path identityPassword,
-                                   final Path trust, final Path trustPassword, final Supplier<Availability> advertise,
+                                   final Path trust, final Path trustPassword, final Supplier<ReplicaAvailability> advertise,
                                    final Function<FlowContinuation, Optional<AdmittedFlow>> admit)
             throws IOException, GeneralSecurityException {
+        if (flowCapacity < 1) {
+            throw new IllegalArgumentException(MeshErrors.INVALID_FLOW_CAPACITY);
+        }
         final PeerTls tls = PeerTls.load(meshId, identity, identityPassword, trust, trustPassword);
-        return new PeerSession(tls, meshId, build, advertised, offloadFlow, advertise, admit);
+        return new PeerSession(tls, meshId, build, advertised, flowCapacity, offloadFlow, advertise, admit);
     }
 
     private byte[] localState() {
-        final Availability current = advertise.get();
-        return PeerProtocol.state(advertised, current.availableFlowSlots(), current.phase().label(), offloadFlow);
+        final ReplicaAvailability current = advertise.get();
+        return PeerProtocol.state(advertised, flowCapacity, current.phase().label(), current.availableFlowSlots(), offloadFlow);
     }
 
     private synchronized byte[] localHeartbeat() {
-        final Availability current = advertise.get();
+        final ReplicaAvailability current = advertise.get();
         if (current != encodedAvailability) {
             heartbeatBody = PeerProtocol.heartbeat(current.phase().label(), current.availableFlowSlots());
             encodedAvailability = current;
@@ -176,7 +183,7 @@ public final class PeerSession implements AutoCloseable {
         boolean heartbeatReceived = false;
         final Runnable disconnect = () -> abort(connection);
         try (connection; PeerFlowCalls flows = new PeerFlowCalls(
-                connection.channel(), disconnect, build, admit, deadlines, retainedBytes)) {
+                connection.channel(), disconnect, build, admit, deadlines, flowCapacity, remainingInputBytes)) {
             final Optional<RailixValue.ObjectValue> opening = exchangeHello(connection, deadline, onRejected);
             if (opening.isEmpty()) {
                 return false;
@@ -198,7 +205,7 @@ public final class PeerSession implements AutoCloseable {
                 return false;
             }
             final PeerStatus initialStatus = peerState.orElseThrow();
-            flows.startWriter();
+            flows.startWriter(initialStatus.flowCapacity());
             joined = onState.test(initialStatus);
             if (!joined) {
                 return false;

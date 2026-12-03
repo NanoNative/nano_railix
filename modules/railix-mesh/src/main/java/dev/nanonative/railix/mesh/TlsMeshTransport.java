@@ -397,8 +397,8 @@ final class TlsMeshTransport {
             this.listener = listener;
             this.resolver = resolver;
             this.callbacks = callbacks;
-            peerSession = PeerSession.open(config.meshId(), build, config.advertised(), config.offloadFlow(),
-                    config.identity().path(), config.identity().passwordFile(),
+            peerSession = PeerSession.open(config.meshId(), build, config.advertised(), config.flowCapacity(),
+                    config.offloadFlow(), config.identity().path(), config.identity().passwordFile(),
                     config.trust().path(), config.trust().passwordFile(), callbacks.advertise(), callbacks.admit());
             acceptor = Thread.ofVirtual().name("railix-mesh-listener").unstarted(() -> accept(this));
         }
