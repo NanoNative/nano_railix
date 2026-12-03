@@ -197,7 +197,8 @@ Prepare input after reserving a writer buffer. Release the invocation write slot
 finishes or drops the frame, even if the caller is still waiting for a reply. Keep at most one
 prepared frame per pending offload. Reuse it across attempts and stamp the remaining duration before each write.
 
-The reader queues early refusals and keeps reading. A worker that the application declines
+The reader queues early refusals and keeps reading. Graceful shutdown waits for queued refusals
+and Flow replies within the same drain deadline. A worker that the application declines
 hands its refusal to the writer before releasing its slot.
 Terminal writes use the remaining call budget and the two-second write limit. Undelivered
 replies retain the uncertainty rules.

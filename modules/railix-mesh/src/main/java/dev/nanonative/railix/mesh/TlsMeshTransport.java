@@ -102,10 +102,10 @@ final class TlsMeshTransport {
     private static void awaitReplies(final State state, final long deadline) throws InterruptedException {
         final List<PeerConnection> drainingPeers;
         synchronized (state) {
-            drainingPeers = state.peers.values().stream().map(attempt -> attempt.connection).toList();
+            drainingPeers = connections(state);
         }
         for (final PeerConnection peer : drainingPeers) {
-            if (!peer.flows().awaitReplies(deadline)) {
+            if (!peer.closeAfterReplies(deadline)) {
                 return;
             }
         }
@@ -118,9 +118,7 @@ final class TlsMeshTransport {
                 return;
             }
             state.closed = true;
-            closing = Stream.concat(state.peers.values().stream(), state.reservations.values().stream())
-                    .map(attempt -> attempt.connection)
-                    .toList();
+            closing = connections(state);
             state.peers.clear();
             state.reservations.clear();
             state.notifyAll();
@@ -134,6 +132,12 @@ final class TlsMeshTransport {
         } catch (final IOException ignored) {
             // The acceptor has already been interrupted.
         }
+    }
+
+    private static List<PeerConnection> connections(final State state) {
+        return Stream.concat(state.peers.values().stream(), state.reservations.values().stream())
+                .map(attempt -> attempt.connection)
+                .toList();
     }
 
     private static void accept(final State state) {

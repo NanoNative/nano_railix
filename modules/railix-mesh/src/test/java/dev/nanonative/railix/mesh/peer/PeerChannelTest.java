@@ -45,6 +45,7 @@ import java.util.function.Function;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -237,24 +238,29 @@ class PeerChannelTest {
              PeerFlowCalls calls = startCalls(channel, () -> { throw new AssertionError("Peer disconnected."); },
                      ignored -> { throw new AssertionError("Receiver admitted work."); },
                      timers, new AtomicLong(0))) {
+            final PeerConnection peer = new PeerConnection(UUID.randomUUID(), UUID.randomUUID(), calls,
+                    () -> assertDoesNotThrow(socket::close));
             calls.queueHeartbeat(() -> heartbeat);
             try {
                 assertTrue(output.headerWritten.await(1, SECONDS));
+                assertTrue(calls.awaitReplies(System.nanoTime()), "A heartbeat alone is not a pending reply.");
                 final Future<RailixValue.ObjectValue> next = tasks.submit(() -> {
                     assertTrue(calls.receive(assertInstanceOf(PeerMessage.class, calls.read())));
                     return assertInstanceOf(PeerMessage.class, calls.read()).value();
                 });
                 assertEquals(RailixValue.string("heartbeat"), next.get(1, SECONDS).values().get("type"));
+                assertFalse(peer.closeAfterReplies(System.nanoTime()), "The refusal is still queued behind the heartbeat.");
+                assertFalse(socket.isClosed());
             } finally {
                 output.resume.countDown();
             }
-            assertTrue(output.flushed.tryAcquire(2, 1, SECONDS));
+            assertTrue(peer.closeAfterReplies(System.nanoTime() + SECONDS.toNanos(1)));
+            assertTrue(socket.isClosed());
             final ByteArrayInputStream frames = new ByteArrayInputStream(output.bytes.toByteArray());
             assertEquals(RailixValue.string("heartbeat"), response(frames).values().get("type"));
             final Map<String, RailixValue> refusal = response(frames).values();
             assertEquals("refused", PeerProtocol.text(refusal.get("type")));
             assertEquals("unavailable", PeerProtocol.text(refusal.get("reason")));
-            assertFalse(socket.isClosed());
         }
     }
 

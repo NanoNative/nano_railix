@@ -324,18 +324,37 @@ public final class PeerFlowCalls implements AutoCloseable {
     }
 
     /**
-     * Waits for reserved replies to finish after application admission has stopped.
+     * Waits for Flow replies and early refusals after application admission has stopped.
      * @param deadline absolute drain deadline on the local monotonic clock
      * @return whether all reply reservations were returned within the drain budget
      * @throws InterruptedException if the drain is interrupted
      */
     public boolean awaitReplies(final long deadline) throws InterruptedException {
-        if (!replies.tryAcquire(flowCapacity,
-                Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS)) {
+        return awaitReplies(deadline, () -> {});
+    }
+
+    boolean awaitReplies(final long deadline, final Runnable whenDrained) throws InterruptedException {
+        if (!acquireBefore(replies, flowCapacity, deadline)) {
             return false;
         }
-        replies.release(flowCapacity);
-        return true;
+        boolean refusalsAcquired = false;
+        try {
+            refusalsAcquired = acquireBefore(refusals, MAX_PENDING_REFUSALS, deadline);
+            if (refusalsAcquired) {
+                // Holding both reservations prevents a new reply from racing with disconnect.
+                whenDrained.run();
+            }
+            return refusalsAcquired;
+        } finally {
+            if (refusalsAcquired) {
+                refusals.release(MAX_PENDING_REFUSALS);
+            }
+            replies.release(flowCapacity);
+        }
+    }
+
+    private static boolean acquireBefore(final Semaphore slots, final int permits, final long deadline) throws InterruptedException {
+        return slots.tryAcquire(permits, Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
     }
 
     private static boolean receiveOutcome(final OutgoingCall pending, final RailixValue payload) {

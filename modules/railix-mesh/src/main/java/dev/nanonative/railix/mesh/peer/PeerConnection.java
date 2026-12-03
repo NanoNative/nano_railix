@@ -13,6 +13,15 @@ public record PeerConnection(
         UUID replicaId, UUID incarnationId, PeerFlowCalls flows, Runnable disconnect
 ) implements AutoCloseable {
 
+    /**
+     * @param deadline absolute drain deadline on the local monotonic clock
+     * @return whether the connection closed after its pending Flow replies and refusals finished
+     * @throws InterruptedException if the drain is interrupted
+     */
+    public boolean closeAfterReplies(final long deadline) throws InterruptedException {
+        return flows.awaitReplies(deadline, disconnect);
+    }
+
     /** Closes the underlying transport. */
     @Override
     public void close() {
