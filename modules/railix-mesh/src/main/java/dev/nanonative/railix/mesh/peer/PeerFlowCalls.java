@@ -69,6 +69,7 @@ public final class PeerFlowCalls implements AutoCloseable {
 
     /**
      * Binds one invocation to an ingress deadline, allowing sequential attempts after known non-admission.
+     * The caller holds the destination's offload slot for the duration of each attempt.
      * @param continuation captures the input once a writer buffer is available
      * @param deadline absolute deadline on the local monotonic clock
      * @return an operation that tries the invocation on one selected peer
@@ -76,10 +77,10 @@ public final class PeerFlowCalls implements AutoCloseable {
     public static Function<PeerFlowCalls, OffloadResult> prepare(final Supplier<FlowContinuation> continuation,
                                                                final long deadline) {
         final InvocationFrame invocation = new InvocationFrame(continuation);
-        return calls -> calls.call(invocation, deadline);
+        return calls -> calls.writeAndAwaitReply(invocation, deadline);
     }
 
-    private OffloadResult call(final InvocationFrame invocation, final long deadline) {
+    private OffloadResult writeAndAwaitReply(final InvocationFrame invocation, final long deadline) {
         if (Thread.currentThread().isInterrupted()) {
             return CANCELLED;
         }

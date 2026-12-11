@@ -170,10 +170,11 @@ network or VPN.
 To enable the offload pilot, set `offloadFlow` to the same Trigger node ID in both replicas'
 mesh JSON. Choose a Flow whose Steps can use equivalent resources on either host. Set
 `flowCapacity` to the number of Flows each replica can execute at once, including work it accepts
-from peers. A can have as many outbound offloads pending as its ready, eligible peers have
-configured execution slots in total. For example, with one slot on A, one on B and eight on C,
+from peers. A limits its pending offloads to each peer using that peer's `flowCapacity`.
+For example, with one slot on A, one on B and eight on C,
 A can run one request and offload nine more if B and C have room. If other callers occupy those
-slots, a receiver can refuse and A can try the next peer within the same deadline.
+slots, a receiver can refuse and A can try the next peer within the same deadline. If B starts
+draining with one request still running, A can continue using all eight slots on C.
 
 The [mesh specification](specs/mesh.md) defines the runtime contract. [ADR 0024](adr/0024-optional-mesh-module-and-peer-channel.md)
 explains the architecture. The [roadmap](roadmap.md#7-decentralised-execution-state-sharding-and-replication)

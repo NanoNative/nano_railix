@@ -12,6 +12,7 @@ import java.nio.file.Path;
 import java.security.GeneralSecurityException;
 import java.time.Duration;
 import java.util.Comparator;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -42,8 +43,6 @@ public final class MeshRuntime implements AutoCloseable {
     private final String build;
     private final Map<UUID, Member> members = new TreeMap<>();
     private List<PeerRef> offloadPeers = List.of();
-    private long outboundCapacity;
-    private long pendingOffloads;
     private final Function<FlowContinuation, Optional<RunResult>> runContinuation;
     private volatile RailixValue.ObjectValue status;
     private volatile ReplicaAvailability advertisement;
@@ -151,16 +150,7 @@ public final class MeshRuntime implements AutoCloseable {
             }
         }
         final long deadline = System.nanoTime() + INVOCATION_NANOS;
-        final List<PeerRef> targets = reserveOffload(trigger);
-        if (targets.isEmpty()) {
-            return WorkflowRuntime.sourceUnavailable(trigger);
-        }
-        final OffloadResult result;
-        try {
-            result = tryOffload(transport, targets, () -> new FlowContinuation(trigger, outcome, input.get()), deadline);
-        } finally {
-            releaseOffload();
-        }
+        final OffloadResult result = tryOffload(trigger, () -> new FlowContinuation(trigger, outcome, input.get()), deadline);
         return switch (result) {
             case OffloadResult.Completed completed -> {
                 recordOffload.accept(true);
@@ -175,31 +165,65 @@ public final class MeshRuntime implements AutoCloseable {
         };
     }
 
-    private static OffloadResult tryOffload(final MeshTransport transport, final List<PeerRef> targets,
-                                            final Supplier<FlowContinuation> continuation, final long deadline) {
-        final Function<PeerRef, OffloadResult> attempt = transport.prepareOffload().apply(continuation, deadline);
-        for (final PeerRef peer : targets) {
-            if (deadline - System.nanoTime() <= 0) {
-                break;
+    private OffloadResult tryOffload(final String trigger, final Supplier<FlowContinuation> continuation, final long deadline) {
+        final Iterator<PeerRef> candidates;
+        Member reservedPeer;
+        synchronized (this) {
+            if (draining || closed || !isOffloadFlow(trigger)) {
+                return NOT_ADMITTED;
             }
-            final OffloadResult result = attempt.apply(peer);
-            if (result != NOT_ADMITTED) {
-                return result;
+            candidates = offloadPeers.iterator();
+            final Optional<Member> first = reserveNextPeer(candidates);
+            if (first.isEmpty()) {
+                return NOT_ADMITTED;
+            }
+            reservedPeer = first.orElseThrow();
+        }
+        try {
+            final var attempt = transport.prepareOffload().apply(continuation, deadline);
+            while (deadline - System.nanoTime() > 0) {
+                final OffloadResult result = attempt.apply(reservedPeer.peer);
+                if (result != NOT_ADMITTED) {
+                    return result;
+                }
+                // Keep the prepared invocation covered by a reservation when retrying on another peer.
+                synchronized (this) {
+                    if (Thread.currentThread().isInterrupted()) {
+                        return OffloadResult.Incomplete.CANCELLED;
+                    }
+                    final Optional<Member> next = reserveNextPeer(candidates);
+                    if (next.isEmpty()) {
+                        return NOT_ADMITTED;
+                    }
+                    reservedPeer.pendingOffloads--;
+                    reservedPeer = next.orElseThrow();
+                }
+            }
+            return NOT_ADMITTED;
+        } finally {
+            synchronized (this) {
+                reservedPeer.pendingOffloads--;
             }
         }
-        return NOT_ADMITTED;
     }
 
-    private synchronized List<PeerRef> reserveOffload(final String trigger) {
-        if (draining || closed || pendingOffloads >= outboundCapacity || !isOffloadFlow(trigger)) {
-            return List.of();
+    // Called under the membership monitor. A snapshot candidate may have drained or rejoined since it was ranked.
+    private Optional<Member> reserveNextPeer(final Iterator<PeerRef> candidates) {
+        while (candidates.hasNext()) {
+            final PeerRef peer = candidates.next();
+            final Member member = members.get(peer.replicaId());
+            if (member != null && member.peer.equals(peer) && eligibleForOffload(member)
+                    && member.pendingOffloads < member.status.flowCapacity()) {
+                member.pendingOffloads++;
+                return Optional.of(member);
+            }
         }
-        pendingOffloads++;
-        return offloadPeers;
+        return Optional.empty();
     }
 
-    private synchronized void releaseOffload() {
-        pendingOffloads--;
+    private boolean eligibleForOffload(final Member member) {
+        return member.status.phase() == PeerStatus.Phase.READY
+                && member.status.offloadFlow().filter(this::isOffloadFlow).isPresent();
     }
 
     private boolean isOffloadFlow(final String trigger) {
@@ -302,18 +326,16 @@ public final class MeshRuntime implements AutoCloseable {
     }
 
     private void publishMembership(final String phase) {
-        final List<Member> eligible = members.values().stream()
-                .filter(member -> member.status().phase() == PeerStatus.Phase.READY)
-                .filter(member -> member.status().offloadFlow().filter(this::isOffloadFlow).isPresent())
-                .sorted(Comparator.comparingInt((Member member) -> member.status().availableFlowSlots()).reversed())
+        offloadPeers = members.values().stream()
+                .filter(this::eligibleForOffload)
+                .sorted(Comparator.comparingInt((Member member) -> member.status.availableFlowSlots()).reversed())
+                .map(member -> member.peer)
                 .toList();
-        outboundCapacity = eligible.stream().mapToLong(member -> member.status().flowCapacity()).sum();
-        offloadPeers = eligible.stream().map(Member::peer).toList();
         publish(phase);
     }
 
     private void publish(final String phase) {
-        final List<RailixValue> observed = members.values().stream().<RailixValue>map(Member::observation).toList();
+        final List<RailixValue> observed = members.values().stream().<RailixValue>map(member -> member.observation).toList();
         status = RailixValue.object(Map.of(
                 "status", RailixValue.string(draining ? "draining" : phase),
                 "logicalBuildId", RailixValue.string(build),
@@ -323,7 +345,23 @@ public final class MeshRuntime implements AutoCloseable {
         ));
     }
 
-    private record Member(PeerRef peer, PeerStatus status, RailixValue.ObjectValue observation) {}
+    // One membership entry per join. The MeshRuntime monitor guards its status and pending calls.
+    private static final class Member {
+        private final PeerRef peer;
+        private PeerStatus status;
+        private RailixValue.ObjectValue observation;
+        private int pendingOffloads;
+
+        private Member(final PeerRef peer, final PeerStatus status) {
+            this.peer = peer;
+            updateStatus(status);
+        }
+
+        private void updateStatus(final PeerStatus status) {
+            this.status = status;
+            observation = observePeer(peer, status);
+        }
+    }
 
     private static RailixValue.ObjectValue observePeer(final PeerRef peer, final PeerStatus status) {
         return RailixValue.object(Map.of(
@@ -348,7 +386,12 @@ public final class MeshRuntime implements AutoCloseable {
             if (mesh.closed) {
                 return false;
             }
-            mesh.members.put(peer.replicaId(), new Member(peer, status, observePeer(peer, status)));
+            final Member member = mesh.members.get(peer.replicaId());
+            if (member != null && member.peer.equals(peer)) {
+                member.updateStatus(status);
+            } else {
+                mesh.members.put(peer.replicaId(), new Member(peer, status));
+            }
             mesh.publishMembership("joined");
             return true;
         }
@@ -357,7 +400,7 @@ public final class MeshRuntime implements AutoCloseable {
     private static void removePeer(final MeshRuntime mesh, final PeerRef peer) {
         synchronized (mesh) {
             final Member member = mesh.members.get(peer.replicaId());
-            if (member != null && member.peer().equals(peer)) {
+            if (member != null && member.peer.equals(peer)) {
                 mesh.members.remove(peer.replicaId());
                 mesh.publishMembership(mesh.members.isEmpty() ? "waiting" : "joined");
             }

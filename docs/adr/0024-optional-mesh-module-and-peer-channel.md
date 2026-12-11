@@ -262,6 +262,9 @@ A heartbeat already reflects its own in-flight requests.
 Ingress may try each eligible peer in its ranked snapshot once within the original deadline.
 The connected-peer limit bounds that list. A fourth peer can accept after three refusals.
 Possible delivery without an outcome still ends placement immediately with uncertain completion.
+Ingress reserves capacity on each eligible peer connection. Accounting for the call to
+its destination lets that peer finish the work while the others can still take new calls.
+Each retry takes a slot on its next destination within the original deadline.
 
 ## Relationship To ADR 0013
 

@@ -172,11 +172,14 @@ work. Only ingress can place an invocation. It takes one snapshot of eligible pe
 them sequentially within the original deadline.
 
 The configured pilot uses a five-second admission and reply budget and a two-second write bound.
-Each ingress limits pending offloads to the sum of the configured capacities of its connected,
-ready peers that accept its selected Flow. One request counts once across all attempts. If that
-sum falls, existing calls finish under their original deadlines. New offloads are refused while
-the pending count is at or above the current sum. Each receiver admits work against its own
-execution slots, including work sent by other ingress replicas.
+Each ingress reserves one slot on the chosen peer connection before preparing an offload.
+The destination's configured capacity bounds those reservations. If all its slots are held,
+try the next eligible peer without waiting for a heartbeat. A heartbeat changes routing
+information and preserves reservations on that connection. When a peer starts draining,
+its pending calls can finish within their original deadlines and other ready peers can still
+use their full capacity. A definite refusal releases the reservation and allows a retry.
+A reconnect has its own slots. Each receiver admits work against its own execution slots,
+including work sent by other ingress replicas.
 The deployment selects one Flow with equivalent resources across its replicas.
 Ingress filters for the advertised Flow before ranking candidates. Rank ready peers by advertised
 free slots, including peers that reported zero. The receiver checks its current capacity on arrival.

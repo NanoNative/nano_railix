@@ -12,10 +12,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -103,38 +105,54 @@ class MeshRuntimeTest {
     }
 
     @Test
-    void pendingOffloadsFollowMembershipEvenWhileAnEarlierCallIsWaiting() throws Exception {
+    void interruptionAfterTheLastPeerRefusesReturnsCancelled() throws Exception {
+        try (var callers = Executors.newVirtualThreadPerTaskExecutor();
+             MeshRuntime mesh = open(peers -> assertTrue(peers.peerUpdated().test(peer(1), ready(1))), target -> {
+                 Thread.currentThread().interrupt();
+                 return NOT_ADMITTED;
+             })) {
+            mesh.start();
+            final Future<RunResult> call = callers.submit(() -> offload(mesh, ignored -> fail("Offload was refused")));
+            assertInstanceOf(RunResult.Cancelled.class, call.get(2, SECONDS));
+        }
+    }
+
+    @Test
+    void routesToCWhileBIsBusyAndAfterBStartsDraining() throws Exception {
         final AtomicReference<Callbacks> membership = new AtomicReference<>();
-        final CompletableFuture<PeerRef> firstAttempt = new CompletableFuture<>();
-        final CompletableFuture<OffloadResult> finishFirst = new CompletableFuture<>();
+        final PeerRef b = peer(1);
+        final PeerRef c = peer(2);
+        final var arrivals = new LinkedBlockingQueue<PeerRef>();
+        final var replies = Map.of(b, new CompletableFuture<OffloadResult>(), c, new CompletableFuture<OffloadResult>());
+        final var success = new OffloadResult.Completed(OUTCOME);
         try (var threads = Executors.newVirtualThreadPerTaskExecutor();
              MeshRuntime mesh = open(membership::set, target -> {
-                 if (firstAttempt.complete(target)) {
-                     return finishFirst.join();
-                 }
-                 return new OffloadResult.Completed(OUTCOME);
+                 arrivals.add(target);
+                 return replies.get(target).join();
              })) {
             mesh.start();
             final Callbacks peers = membership.get();
-            assertTrue(peers.peerUpdated().test(peer(1), ready(1)));
-            // This caller holds the local slot and waits for its first offload.
+            assertTrue(peers.peerUpdated().test(b, ready(1)));
+            final Callable<RunResult> overflow = () -> placeWhileLocalSlotIsBusy(mesh, ignored -> {});
             final Future<RunResult> first = threads.submit(() -> offload(mesh, ignored -> {}));
             try {
-                assertEquals(peer(1), firstAttempt.get(2, SECONDS));
-                assertInstanceOf(RunResult.Rejected.class, placeWhileLocalSlotIsBusy(mesh, ignored -> {}));
-                assertTrue(peers.peerUpdated().test(peer(2), ready(Integer.MAX_VALUE)));
-                assertEquals(OUTCOME, placeWhileLocalSlotIsBusy(mesh, ignored -> {}));
-                peers.peerLeft().accept(peer(1));
-                assertTrue(peers.peerUpdated().test(peer(3), ready(1)));
-                assertTrue(peers.peerUpdated().test(peer(2), new PeerStatus(INCARNATION, PeerStatus.Phase.DRAINING,
-                        ENDPOINT, Integer.MAX_VALUE, 0, Optional.of(FLOW))));
-                // Peer 3 is ready, but the earlier pending call still counts against its one slot.
-                assertInstanceOf(RunResult.Rejected.class, placeWhileLocalSlotIsBusy(mesh, ignored -> {}));
+                assertEquals(b, arrivals.poll(2, SECONDS));
+                assertTrue(peers.peerUpdated().test(c, ready(1)));
+                final Future<RunResult> second = threads.submit(overflow);
+                assertEquals(c, arrivals.poll(2, SECONDS));
+
+                assertTrue(peers.peerUpdated().test(b, new PeerStatus(INCARNATION, PeerStatus.Phase.DRAINING,
+                        ENDPOINT, 1, 0, Optional.of(FLOW))));
+                assertTrue(peers.peerUpdated().test(c, new PeerStatus(INCARNATION, PeerStatus.Phase.READY,
+                        ENDPOINT, 1, 0, Optional.of(FLOW))));
+                assertInstanceOf(RunResult.Rejected.class, threads.submit(overflow).get(2, SECONDS));
+                replies.get(c).complete(success);
+                assertEquals(OUTCOME, second.get(2, SECONDS));
+                assertEquals(OUTCOME, threads.submit(overflow).get(2, SECONDS));
             } finally {
-                finishFirst.complete(new OffloadResult.Completed(OUTCOME));
+                replies.values().forEach(reply -> reply.complete(success));
             }
             assertEquals(OUTCOME, first.get(2, SECONDS));
-            assertEquals(OUTCOME, offload(mesh, ignored -> {}));
         }
     }
 
