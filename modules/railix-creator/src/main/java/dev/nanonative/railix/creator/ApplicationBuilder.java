@@ -1000,6 +1000,7 @@ final class ApplicationBuilder {
 
     private static String executionDigest(final RuntimeFiles runtime, final Map<String, RuntimeEntry> mesh) {
         final MessageDigest digest = Sha256.newDigest();
+        update(digest, MESH_LAUNCHER);
         runtime.entries().forEach((name, entry) -> {
             if (runtimeEntry(name, false, true)) {
                 update(digest, name);

@@ -154,8 +154,9 @@ connection. Discard its state on disconnect and validate fresh initial state on 
 The build embeds a versioned SHA-256 logical ID. Inputs are the canonical functional project
 with compiled configuration, deterministic production entrypoints, used Step implementations
 and contracts with locked artifact digests, and the Railix execution contract, including the
-packaged core and mesh classes. Fingerprint sorted class paths and contents. Core owns this
-calculation. Artifact caching uses a separate package key.
+packaged core and mesh classes. The builder fingerprints the sorted class paths and contents
+along with the mesh launcher template. Core uses that fingerprint to compute the logical ID,
+which the builder then inserts into the launcher. Artifact caching uses a separate package key.
 Artifacts with incompatible peer message contracts must have distinct logical build IDs.
 
 Examples, Creator presentation, platform packaging, listener addresses, credentials, startup

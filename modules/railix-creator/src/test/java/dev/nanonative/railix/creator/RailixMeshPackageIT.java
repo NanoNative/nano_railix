@@ -15,6 +15,7 @@ import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
+import javax.tools.ToolProvider;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.classfile.ClassFile;
@@ -685,16 +686,18 @@ final class RailixMeshPackageIT {
     }
 
     @Test
-    void rejectsProjectCoreAndMeshBuildDifferencesWithoutSharingState() throws Exception {
+    void rejectsDifferentLogicalBuildsWithoutSharingState() throws Exception {
         final Path project = project("baseline");
         final Path baseline = build(project, "--mesh");
         final List<Map.Entry<String, Path>> variants = List.of(
                 Map.entry("project", build(project("different-project"), "--mesh")),
                 Map.entry("core", build(cliWithDifferentCore(), project, "--mesh")),
-                Map.entry("mesh", build(cliWithDifferentMesh(), project, "--mesh")));
+                Map.entry("mesh", build(cliWithDifferentMesh(), project, "--mesh")),
+                Map.entry("launcher", build(cliWithDifferentLauncher(), project, "--mesh")));
         final List<Path> configurations = configurations();
         try (HttpClient client = HttpClient.newHttpClient()) {
             for (final Map.Entry<String, Path> variant : variants) {
+                assertThat(variant.getValue()).as("%s variant package", variant.getKey()).isNotEqualTo(baseline);
                 final String name = "seed-" + variant.getKey();
                 final Process seed = launch(baseline, name, configurations.getFirst());
                 try {
@@ -825,6 +828,19 @@ final class RailixMeshPackageIT {
     private Path cliWithDifferentCore() throws Exception {
         final Path cli = Files.copy(CLI, directory.resolve("changed-core-cli.jar"));
         changeClass(cli, "dev/nanonative/railix/core/project/WorkflowRuntime.class");
+        return cli;
+    }
+
+    private Path cliWithDifferentLauncher() throws Exception {
+        final String builder = "dev/nanonative/railix/creator/ApplicationBuilder";
+        final String source = Files.readString(Path.of("src/main/java", builder + ".java"));
+        final String variant = source.replaceFirst("\\bMESH_LAUNCHER\\s*=", "MESH_LAUNCHER = \"/* test variant */\" +");
+        assertThat(variant).as("mesh launcher template in ApplicationBuilder").isNotEqualTo(source);
+        final Path changedSource = Files.writeString(directory.resolve("ApplicationBuilder.java"), variant);
+        assertThat(ToolProvider.getSystemJavaCompiler().run(null, null, null, "-proc:none", "-cp", CLI.toString(),
+                "-d", directory.toString(), changedSource.toString())).as("compile launcher variant").isZero();
+        final Path cli = Files.copy(CLI, directory.resolve("changed-launcher-cli.jar"));
+        replaceEntry(cli, directory, builder + ".class");
         return cli;
     }
 
