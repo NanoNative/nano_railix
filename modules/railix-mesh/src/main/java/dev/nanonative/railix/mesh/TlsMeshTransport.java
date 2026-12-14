@@ -42,8 +42,12 @@ final class TlsMeshTransport {
 
     static MeshTransport open(final MeshConfig config, final String build, final Callbacks callbacks)
             throws IOException, GeneralSecurityException, InterruptedException {
+        return open(config, build, callbacks, new ServerSocket());
+    }
+
+    static MeshTransport open(final MeshConfig config, final String build, final Callbacks callbacks,
+                              final ServerSocket listener) throws IOException, GeneralSecurityException, InterruptedException {
         final PeerAddressResolver resolver = new PeerAddressResolver();
-        final ServerSocket listener = new ServerSocket();
         try {
             final State state = new State(config, build, listener, resolver, callbacks);
             try {
@@ -143,13 +147,30 @@ final class TlsMeshTransport {
     private static void accept(final State state) {
         try {
             while (!state.closed) {
-                final Socket transport = state.listener.accept();
+                final Socket transport;
+                try {
+                    transport = state.listener.accept();
+                } catch (final IOException failure) {
+                    if (state.closed) {
+                        return;
+                    }
+                    state.callbacks.rejected().accept(MeshErrors.LISTENER_UNAVAILABLE);
+                    if (state.listener.isClosed()) {
+                        return;
+                    }
+                    TimeUnit.SECONDS.sleep(1);
+                    continue;
+                }
                 if (!accept(state, transport, System.nanoTime() + JOIN_NANOS)) {
-                    transport.close();
+                    try {
+                        transport.close();
+                    } catch (final IOException ignored) {
+                        // Failure to close a rejected socket does not affect the listener.
+                    }
                 }
             }
-        } catch (final IOException failure) {
-            rejectWhileIdle(state, MeshErrors.LISTENER_UNAVAILABLE);
+        } catch (final InterruptedException stopped) {
+            Thread.currentThread().interrupt();
         }
     }
 

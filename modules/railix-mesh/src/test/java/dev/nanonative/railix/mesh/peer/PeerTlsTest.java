@@ -4,6 +4,7 @@ import dev.nanonative.railix.core.runtime.RunResult;
 import dev.nanonative.railix.core.value.RailixJson;
 import dev.nanonative.railix.core.value.RailixValue;
 import dev.nanonative.railix.mesh.AdmittedFlow;
+import dev.nanonative.railix.mesh.MeshListenerFixture;
 import dev.nanonative.railix.mesh.MeshRuntime;
 import dev.nanonative.railix.mesh.PeerEndpoint;
 import dev.nanonative.railix.mesh.PeerStatus;
@@ -412,7 +413,7 @@ class PeerTlsTest {
                 PeerProtocol.write(peer.channel(), """
                         {"type":"heartbeat","status":"ready","availableFlowSlots":2,"offloadFlow":"different"}
                         """.getBytes(StandardCharsets.UTF_8));
-                awaitPeerRemoval(runtime);
+                awaitPeerCount(runtime, 0);
             }
 
             final PeerEndpoint newEndpoint = new PeerEndpoint("127.0.0.1", 7402);
@@ -426,7 +427,7 @@ class PeerTlsTest {
                 assertEquals(newFlow, rejoined.values().get("offloadFlow"));
                 assertEquals(RailixValue.string(newIncarnation.toString()), rejoined.values().get("incarnationId"));
                 PeerProtocol.write(peer.channel(), PeerProtocol.heartbeat("ready", 2));
-                awaitPeerRemoval(runtime);
+                awaitPeerCount(runtime, 0);
             }
 
             try (PeerTlsConnection early = client.dial(address, deadline())) {
@@ -475,23 +476,37 @@ class PeerTlsTest {
     }
 
     @Test
-    void healthyPeerDisconnectPreservesTheLatestRejection() throws Exception {
+    void listenerRecoversAndRetainsTheLatestRejectionAfterPeersLeave() throws Exception {
+        issue("newcomer", MESH_ID, UUID.randomUUID());
         final InetSocketAddress address;
-        try (ServerSocket port = listener()) {
-            address = endpoint(port);
+        final Path newcomerConfig;
+        try (ServerSocket server = listener(); ServerSocket peer = listener()) {
+            address = endpoint(server);
+            final PeerEndpoint seed = new PeerEndpoint("127.0.0.1", address.getPort());
+            newcomerConfig = meshConfig(peer.getLocalPort(), "newcomer", List.of(seed.value()));
         }
         final String build = "sha256-" + "a".repeat(64);
         final Path config = meshConfig(address.getPort(), "server", List.of());
-        try (MeshRuntime runtime = openMembership(config, build)) {
+        final var retryDelay = new CompletableFuture<Duration>();
+        try (MeshRuntime runtime = MeshListenerFixture.failSecondAccept(config, build, retryDelay::complete)) {
             runtime.start();
-            try (PeerTlsConnection healthy = tls("client").dial(address, deadline())) {
+            try (MeshRuntime joining = openMembership(newcomerConfig, build);
+                 PeerTlsConnection healthy = tls("client").dial(address, deadline())) {
                 final PeerChannel channel = healthy.channel();
                 receiveProposal(channel, build, UUID.randomUUID());
                 final PeerEndpoint advertised = new PeerEndpoint("127.0.0.1", healthy.transport().getLocalPort());
-                    PeerProtocol.write(channel, PeerProtocol.state(advertised, 2, "ready", 2, RailixValue.nullValue()));
+                PeerProtocol.write(channel, PeerProtocol.state(advertised, 2, "ready", 2, RailixValue.nullValue()));
                 assertEquals(Map.of("type", RailixValue.string("heartbeat"), "status", RailixValue.string("ready"),
                                 "availableFlowSlots", RailixValue.number(2)),
                         PeerProtocol.read(channel).orElseThrow().values());
+
+                PeerProtocol.write(channel, PeerProtocol.heartbeat("ready", 2));
+                joining.start();
+                assertEquals(RailixValue.string(SERVER_ID.toString()), awaitObservedPeer(joining).values().get("replicaId"));
+                awaitPeerCount(runtime, 2);
+                final Duration delay = retryDelay.resultNow();
+                assertTrue(delay.compareTo(Duration.ofSeconds(1)) >= 0, () -> "Listener retried accept after only " + delay);
+                assertEquals(RailixValue.string("listener-unavailable"), runtime.status().values().get("rejection"));
 
                 try (PeerTlsConnection wrongIdentity = tls("server").dial(address, deadline())) {
                     assertTrue(PeerProtocol.read(wrongIdentity.channel()).isPresent());
@@ -501,19 +516,19 @@ class PeerTlsTest {
                 }
                 assertEquals(RailixValue.string("identity-mismatch"), runtime.status().values().get("rejection"));
             }
-            awaitPeerRemoval(runtime);
+            awaitPeerCount(runtime, 0);
             final Map<String, RailixValue> status = runtime.status().values();
             assertEquals(RailixValue.string("waiting"), status.get("status"));
             assertEquals(RailixValue.string("identity-mismatch"), status.get("rejection"));
         }
     }
 
-    private static void awaitPeerRemoval(final MeshRuntime runtime) throws InterruptedException {
-        final long removedBy = deadline();
-        while (!observedPeers(runtime).isEmpty() && removedBy - System.nanoTime() > 0) {
+    private static void awaitPeerCount(final MeshRuntime runtime, final int expected) throws InterruptedException {
+        final long deadline = deadline();
+        while (observedPeers(runtime).size() != expected && deadline - System.nanoTime() > 0) {
             Thread.sleep(Duration.ofMillis(10));
         }
-        assertTrue(observedPeers(runtime).isEmpty());
+        assertEquals(expected, observedPeers(runtime).size(), () -> runtime.status().toString());
     }
 
     @ParameterizedTest
