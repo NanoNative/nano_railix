@@ -137,7 +137,7 @@ public final class PeerFlowCalls implements AutoCloseable {
         }
         outgoing.put(invocation.id, call);
         call.write = new PeerWrite(() -> call.prepare(frame),
-                PeerFrames.MAX_DATA_BODY_BYTES, writeDeadline(call.deadline),
+                PeerFrames.MAX_DATA_BODY_BYTES, call.deadline,
                 status -> completeInvocationWrite(call, status));
         return writer.offer(call.write);
     }
@@ -360,11 +360,6 @@ public final class PeerFlowCalls implements AutoCloseable {
         if (refusals.acquireBefore(deadline)) {
             queueReservedControl(refusals::release, () -> PeerProtocol.refusal(id, reason), deadline);
         }
-    }
-
-    private static long writeDeadline(final long deadline) {
-        final long now = System.nanoTime();
-        return now + Math.min(deadline - now, PeerChannel.WRITE_NANOS);
     }
 
     void queueHeartbeat(final Supplier<byte[]> heartbeat) {

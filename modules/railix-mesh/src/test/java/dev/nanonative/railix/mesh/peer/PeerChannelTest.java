@@ -12,6 +12,7 @@ import dev.nanonative.railix.mesh.OffloadResult;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -82,24 +83,32 @@ class PeerChannelTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"500, 500", "5000, 2000"})
-    void aStalledWriteAbortsWithinTheRemainingBudgetAndTheSocketLimit(final long remainingMillis,
-                                                                      final long timeoutMillis) throws Exception {
+    @ValueSource(longs = {1000, 5000})
+    void stalledInvocationAbortsAtTheCallDeadlineOrSocketTimeout(final long callMillis) throws Exception {
         final FrameWriteGate output = new FrameWriteGate();
-        final var aborted = new CompletableFuture<Long>();
+        final var resumeWriter = new CompletableFuture<byte[]>();
+        final var disconnectedAt = new CompletableFuture<Long>();
         try (PeerChannel channel = new PeerChannel(new PeerStreamSocket(InputStream.nullInputStream(), output));
              ScheduledExecutorService timers = Executors.newSingleThreadScheduledExecutor();
-             ExecutorService tasks = Executors.newVirtualThreadPerTaskExecutor();
+             PeerFlowCalls calls = startCalls(channel, () -> disconnectedAt.complete(System.nanoTime()),
+                     (ignored, deadline) -> Optional.empty(), timers, new AtomicLong(0));
              output) {
-            final long started = System.nanoTime();
-            final Future<Boolean> heartbeat = tasks.submit(() -> channel.writeBefore(PeerChannelTest::readyHeartbeat,
-                    PeerFrames.MAX_CONTROL_BODY_BYTES, System.nanoTime() + MILLISECONDS.toNanos(remainingMillis),
-                    timers, () -> aborted.complete(System.nanoTime())));
+            calls.queueHeartbeat(resumeWriter::join);
+            final long deadline = System.nanoTime() + MILLISECONDS.toNanos(callMillis);
+            final long releasedAt;
+            try {
+                awaitTimedWait(Thread.ofVirtual().start(() -> invoke(calls, deadline)));
+                MILLISECONDS.sleep(250); // Let part of the call budget elapse in the queue.
+            } finally {
+                releasedAt = System.nanoTime();
+                resumeWriter.complete(PeerFrames.NO_BODY);
+            }
             assertTrue(output.headerWritten.await(1, SECONDS));
-            final long elapsed = aborted.get(timeoutMillis + 1000, MILLISECONDS) - started;
-            assertTrue(elapsed >= MILLISECONDS.toNanos(timeoutMillis), "The watchdog fired early.");
-            output.resume.countDown();
-            heartbeat.get(1, SECONDS);
+            final long expected = Math.min(deadline - releasedAt, SECONDS.toNanos(2));
+            final long elapsed = disconnectedAt.get(3, SECONDS) - releasedAt;
+            assertTrue(elapsed >= expected && elapsed <= expected + MILLISECONDS.toNanos(750),
+                    () -> "Expected disconnect after " + NANOSECONDS.toMillis(expected)
+                            + " ms, observed " + NANOSECONDS.toMillis(elapsed) + " ms.");
         }
     }
 
