@@ -112,7 +112,7 @@ class PeerTlsTest {
         try (ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor();
              PeerSession receiver = PeerSession.open(MESH_ID, build, advertised, Integer.MAX_VALUE, Optional.of("http"),
                      store("client"), passwordFile("client"), store("trust"), passwordFile("trust"),
-                     () -> availability, ignored -> Optional.of(new AdmittedFlow(() -> Optional.of(completed), () -> {})));
+                     () -> availability, (ignored, deadline) -> Optional.of(new AdmittedFlow(() -> Optional.of(completed), () -> {})));
              MeshRuntime ingress = MeshRuntime.open(config.toString(), build, "http"::equals,
                      ignored -> Optional.empty()).orElseThrow()) {
             ingress.start();

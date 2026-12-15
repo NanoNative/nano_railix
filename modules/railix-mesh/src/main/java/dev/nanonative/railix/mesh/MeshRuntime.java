@@ -142,7 +142,7 @@ public final class MeshRuntime implements AutoCloseable {
             return local.get();
         }
         // The pilot allows every Flow locally. Only the configured Flow can cross a peer connection.
-        if (reserveFlow()) {
+        if (reserveLocalFlow()) {
             try {
                 return local.get();
             } finally {
@@ -173,7 +173,7 @@ public final class MeshRuntime implements AutoCloseable {
                 return NOT_ADMITTED;
             }
             candidates = offloadPeers.iterator();
-            final Optional<Member> first = reserveNextPeer(candidates);
+            final Optional<Member> first = reserveNextPeer(candidates, deadline);
             if (first.isEmpty()) {
                 return NOT_ADMITTED;
             }
@@ -181,7 +181,7 @@ public final class MeshRuntime implements AutoCloseable {
         }
         try {
             final var attempt = transport.prepareOffload().apply(continuation, deadline);
-            while (deadline - System.nanoTime() > 0) {
+            while (deadline - System.nanoTime() > FlowAdmission.MARGIN_NANOS) {
                 final OffloadResult result = attempt.apply(reservedPeer.peer);
                 if (result != NOT_ADMITTED) {
                     return result;
@@ -191,7 +191,7 @@ public final class MeshRuntime implements AutoCloseable {
                     if (Thread.currentThread().isInterrupted()) {
                         return OffloadResult.Incomplete.CANCELLED;
                     }
-                    final Optional<Member> next = reserveNextPeer(candidates);
+                    final Optional<Member> next = reserveNextPeer(candidates, deadline);
                     if (next.isEmpty()) {
                         return NOT_ADMITTED;
                     }
@@ -208,7 +208,10 @@ public final class MeshRuntime implements AutoCloseable {
     }
 
     // Called under the membership monitor. A snapshot candidate may have drained or rejoined since it was ranked.
-    private Optional<Member> reserveNextPeer(final Iterator<PeerRef> candidates) {
+    private Optional<Member> reserveNextPeer(final Iterator<PeerRef> candidates, final long deadline) {
+        if (deadline - System.nanoTime() <= FlowAdmission.MARGIN_NANOS) {
+            return Optional.empty();
+        }
         while (candidates.hasNext()) {
             final PeerRef peer = candidates.next();
             final Member member = members.get(peer.replicaId());
@@ -231,14 +234,19 @@ public final class MeshRuntime implements AutoCloseable {
         return configured.isPresent() && trigger.equals(configured.orElseThrow());
     }
 
-    private Optional<AdmittedFlow> admitRemote(final FlowContinuation continuation) {
-        if (!isOffloadFlow(continuation.trigger()) || !reserveFlow()) {
+    private synchronized Optional<AdmittedFlow> admitRemote(final FlowContinuation continuation, final long deadline) {
+        if (!isOffloadFlow(continuation.trigger()) || deadline - System.nanoTime() <= FlowAdmission.MARGIN_NANOS || !reserveFlow()) {
             return Optional.empty();
         }
         return Optional.of(new AdmittedFlow(() -> runContinuation.apply(continuation), this::releaseFlow));
     }
 
-    private synchronized boolean reserveFlow() {
+    private synchronized boolean reserveLocalFlow() {
+        return reserveFlow();
+    }
+
+    // Both admission paths hold the runtime monitor while claiming a slot.
+    private boolean reserveFlow() {
         if (draining || closed || available == 0) {
             return false;
         }

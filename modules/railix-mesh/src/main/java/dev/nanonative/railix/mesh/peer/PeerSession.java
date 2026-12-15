@@ -1,8 +1,7 @@
 package dev.nanonative.railix.mesh.peer;
 
-import dev.nanonative.railix.core.project.FlowContinuation;
 import dev.nanonative.railix.core.value.RailixValue;
-import dev.nanonative.railix.mesh.AdmittedFlow;
+import dev.nanonative.railix.mesh.FlowAdmission;
 import dev.nanonative.railix.mesh.MeshErrors;
 import dev.nanonative.railix.mesh.PeerEndpoint;
 import dev.nanonative.railix.mesh.PeerStatus;
@@ -26,7 +25,6 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
-import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
@@ -46,14 +44,14 @@ public final class PeerSession implements AutoCloseable {
     private final AtomicLong remainingInputBytes;
     private final RailixValue offloadFlow;
     private final Supplier<ReplicaAvailability> advertise;
-    private final Function<FlowContinuation, Optional<AdmittedFlow>> admit;
+    private final FlowAdmission admit;
     private ReplicaAvailability encodedAvailability;
     private byte[] heartbeatBody;
 
     private PeerSession(final PeerTls tls, final UUID meshId, final String build,
                         final PeerEndpoint advertised, final int flowCapacity, final Optional<String> offloadFlow,
                         final Supplier<ReplicaAvailability> advertise,
-                        final Function<FlowContinuation, Optional<AdmittedFlow>> admit) {
+                        final FlowAdmission admit) {
         this.tls = tls;
         this.meshId = meshId;
         this.build = build;
@@ -80,7 +78,7 @@ public final class PeerSession implements AutoCloseable {
      * @param trust PKCS12 store of trusted issuers
      * @param trustPassword file containing the trust store password
      * @param advertise supplies current local readiness and capacity
-     * @param admit attempts to admit a remote Flow to the local application
+     * @param admit claims a local execution slot for a remote Flow before its deadline
      * @return a session handler ready for incoming and outgoing connections
      * @throws IOException if a credential file cannot be read
      * @throws GeneralSecurityException if the credentials or trust material are invalid
@@ -90,7 +88,7 @@ public final class PeerSession implements AutoCloseable {
                                    final int flowCapacity, final Optional<String> offloadFlow,
                                    final Path identity, final Path identityPassword,
                                    final Path trust, final Path trustPassword, final Supplier<ReplicaAvailability> advertise,
-                                   final Function<FlowContinuation, Optional<AdmittedFlow>> admit)
+                                   final FlowAdmission admit)
             throws IOException, GeneralSecurityException {
         if (flowCapacity < 1) {
             throw new IllegalArgumentException(MeshErrors.INVALID_FLOW_CAPACITY);

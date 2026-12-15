@@ -51,7 +51,8 @@ credential enrollment, and rotation.
   was possible and the outcome is unknown, report uncertain completion and stop placement attempts.
 - **MESH-011 — One operation budget.** Transfer, admission, and the reply share one ingress
   deadline. Stamp the remaining duration after encoding and the writer wait. The receiver
-  validates the bound and starts its local clock budget at the frame header. Admission transfers
+  validates the bound, starts its local clock budget at the frame header and checks the deadline
+  under the capacity lock when claiming an execution slot. Admission transfers
   ownership of execution to the receiver. Expiry or connection loss ends the reply path while
   the accepted Flow continues under the receiver's application lifecycle.
 - **MESH-012 — Distributed backpressure.** Bound execution, pending invocations, payload
@@ -173,6 +174,10 @@ work. Only ingress can place an invocation. It takes one snapshot of eligible pe
 them sequentially within the original deadline.
 
 The configured pilot uses a five-second admission and reply budget and a two-second write bound.
+With 10 milliseconds or less remaining, ingress stops trying peers and its writer skips
+any invocation it has yet to claim. The receiver applies the same cutoff when claiming
+an execution slot. An invocation already sent keeps its full five-second deadline for
+an outcome or an explicit refusal.
 Each ingress reserves one slot on the chosen peer connection before preparing an offload.
 The destination's configured capacity bounds those reservations. If all its slots are held,
 try the next eligible peer without waiting for a heartbeat. A heartbeat changes routing
@@ -191,7 +196,8 @@ before admission. The receiver refuses the invocation if it cannot reserve those
 
 Each joined connection has one FIFO writer. The destination's configured capacity bounds outstanding
 invocation writes to that peer. The local execution capacity bounds outstanding terminal replies.
-The writer also allows 100 early refusals and one heartbeat. These limits include frames in progress.
+Each connection allows up to `flowCapacity + 100` early refusals, using the local replica's
+configured capacity. The writer also allows one heartbeat. These limits include frames in progress.
 Reserve a terminal reply before taking a remote execution slot. Refuse before execution if
 either reservation is unavailable. Return the execution slot when execution exits and any timely
 reply has been handed to the writer. The writer returns a queued reply reservation when it sends,
@@ -201,11 +207,20 @@ Prepare input after reserving a writer buffer. Release the invocation write slot
 finishes or drops the frame, even if the caller is still waiting for a reply. Keep at most one
 prepared frame per pending offload. Reuse it across attempts and stamp the remaining duration before each write.
 
-The reader queues early refusals and keeps reading. Graceful shutdown waits for queued refusals
-and Flow replies within the same drain deadline. A worker that the application declines
-hands its refusal to the writer before releasing its slot.
-Terminal writes use the remaining call budget and the two-second write limit. Undelivered
-replies retain the uncertainty rules.
+The reader returns any input bytes reserved for a declined invocation before waiting for a
+refusal slot. If all refusal slots are in use, that connection's reader waits before reading the
+next frame. During graceful shutdown, free slots remain available for refusals. Shutdown
+waits for readers waiting for a slot, queued refusals and Flow replies within the same
+drain deadline. A worker that the application declines hands its refusal to the writer
+before releasing its slot.
+For a validated invocation, waiting for a refusal slot and waiting in the writer queue both
+consume the remaining invocation budget. At expiry the receiver drops an unsent reply.
+On a joined connection, an active frame write has at most two seconds or the frame's remaining
+budget, whichever is shorter. On write timeout, close that peer's socket in both directions.
+Reconnection follows the [configured seed retry policy](#configured-membership).
+A build-mismatch refusal uses a local two-second deadline because the receiver
+rejects the build before validating the invocation budget. Undelivered replies retain the
+uncertainty rules.
 
 | Limit | v1 |
 | --- | --- |

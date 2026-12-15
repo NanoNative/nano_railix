@@ -4,7 +4,6 @@ import dev.nanonative.railix.core.project.FlowContinuation;
 
 import java.io.IOException;
 import java.security.GeneralSecurityException;
-import java.util.Optional;
 import java.util.UUID;
 import java.util.function.BiPredicate;
 import java.util.function.BooleanSupplier;
@@ -43,7 +42,7 @@ record MeshTransport(UUID replicaId, Runnable start, PrepareOffload prepareOfflo
     record PeerRef(UUID replicaId, long generation) {}
 
     /** The transport publishes validated status for its active joins. An update returns whether it was accepted. */
-    record Callbacks(Supplier<ReplicaAvailability> advertise, Function<FlowContinuation, Optional<AdmittedFlow>> admit,
+    record Callbacks(Supplier<ReplicaAvailability> advertise, FlowAdmission admit,
                      BooleanSupplier acceptingPeers, BiPredicate<PeerRef, PeerStatus> peerUpdated,
                      Consumer<PeerRef> peerLeft, Consumer<String> rejected) {}
 }

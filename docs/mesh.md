@@ -33,10 +33,17 @@ sequenceDiagram
     end
 ```
 
-Initial state also carries the advertised mesh address, configured execution capacity and offload Flow. An identity
-or build mismatch closes the connection before state is exchanged. A duplicate closes while the
-agreed socket stays available for offloads. A disconnect or heartbeat timeout removes the peer.
-Failed attempts to a configured seed are retried with backoff.
+A join has one five-second budget for DNS lookup, TCP connection, mutual TLS, `hello` and
+initial state. Initial state carries the advertised mesh address, configured execution capacity
+and offload Flow. An identity or build mismatch closes the connection before state is exchanged.
+A duplicate closes while the agreed socket stays available for offloads.
+
+Once joined, each replica sends a heartbeat every two seconds. Eight seconds without a valid
+heartbeat closes the pair's socket in both directions. The same happens if an active write
+exceeds two seconds or the frame's remaining time, whichever is shorter. A frame that expires
+while still queued is dropped. A disconnect removes the peer. Here B retries its configured
+seed A with backoff after failed attempts. On reconnect the pair authenticates again and
+exchanges fresh initial state.
 
 If a third replica, C, has both addresses, it connects directly to A and B. B and C can stay
 connected if A leaves, and new replicas can join through either survivor. With automatic
@@ -71,14 +78,26 @@ sequenceDiagram
     A-->>Client: Complete the original HTTP request
 ```
 
-After a refusal, A can try the next peer in its ranked list. It tries each eligible peer
-at most once within the original deadline.
-If B may already have admitted the Flow and A loses the connection or runs out of time, A
-reports uncertain completion and stops retrying.
+The HTTP pilot gives A **five seconds total** to place the offload and receive a reply.
+A stamps the remaining time on the invocation just before writing it. B counts that time
+from receipt of the frame header. If B explicitly refuses or A knows the invocation was
+never sent, A can try the next eligible peer. It tries each peer at most once against
+the original deadline.
 
-The HTTP pilot gives A five seconds to place the offload and receive its outcome. Once B admits
-the Flow, B owns its execution. It keeps running if A stops waiting or the peer connection closes.
-A discards late outcomes. B holds the execution slot until the Flow exits.
+With **10 ms or less** remaining, A stops starting attempts and skips invocations still
+queued for writing. B checks the same cutoff when claiming an execution slot. With 8 ms
+left, for example, an outcome for an invocation A already sent still completes the request.
+An explicit refusal at that point ends placement because there is too little time to try another peer.
+
+Once B admits the Flow, it owns execution until the Flow exits. If the connection drops
+or the deadline expires after possible delivery, A reports uncertain completion and stops
+retrying. B can finish work it already admitted and A discards late outcomes.
+
+B has `flowCapacity + 100` slots per connection for early refusals, including any refusal
+being written. When those slots fill, B's reader waits within the invocation's remaining budget. Queued
+outcomes and refusals for a valid invocation can wait until its deadline. During graceful
+shutdown B stops admitting new work and allows up to 30 seconds in total for admitted Flows
+and pending replies to drain. Each reply keeps its original deadline.
 
 The first checkpoint sends HTTP directly to a replica. For a stable public URL
 across replica changes, deployment can put an HTTP reverse proxy in front of ready replicas.
@@ -170,7 +189,8 @@ network or VPN.
 To enable the offload pilot, set `offloadFlow` to the same Trigger node ID in both replicas'
 mesh JSON. Choose a Flow whose Steps can use equivalent resources on either host. Set
 `flowCapacity` to the number of Flows each replica can execute at once, including work it accepts
-from peers. A limits its pending offloads to each peer using that peer's `flowCapacity`.
+from peers. A counts its outstanding attempts against each peer's `flowCapacity` between
+heartbeats. The receiving peer checks its actual free slots when the invocation arrives.
 For example, with one slot on A, one on B and eight on C,
 A can run one request and offload nine more if B and C have room. If other callers occupy those
 slots, a receiver can refuse and A can try the next peer within the same deadline. If B starts

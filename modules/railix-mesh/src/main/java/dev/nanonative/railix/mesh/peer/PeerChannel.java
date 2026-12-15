@@ -87,7 +87,7 @@ final class PeerChannel implements Closeable {
 
     private boolean writeWithWatchdog(final byte[] body, final int bodyLimit, final long deadline,
                                       final ScheduledExecutorService timers, final Runnable abort) throws IOException {
-        final long writeBudget = deadline - System.nanoTime();
+        final long writeBudget = Math.min(deadline - System.nanoTime(), WRITE_NANOS);
         if (writeBudget <= 0) {
             return false;
         }

@@ -1,5 +1,6 @@
 package dev.nanonative.railix.mesh;
 
+import dev.nanonative.railix.core.project.FlowContinuation;
 import dev.nanonative.railix.core.runtime.RunResult;
 import dev.nanonative.railix.core.value.RailixValue;
 import dev.nanonative.railix.mesh.MeshTransport.Callbacks;
@@ -17,6 +18,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -27,7 +29,9 @@ import java.util.function.Function;
 import static dev.nanonative.railix.mesh.OffloadResult.Incomplete.NOT_ADMITTED;
 import static dev.nanonative.railix.mesh.OffloadResult.Incomplete.UNCERTAIN;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
+import static java.util.concurrent.TimeUnit.NANOSECONDS;
 import static java.util.concurrent.TimeUnit.SECONDS;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -74,6 +78,31 @@ class MeshRuntimeTest {
     }
 
     @Test
+    void checksTheRemainingBudgetWhenClaimingARemoteFlowSlot() throws Exception {
+        final var transport = new AtomicReference<Callbacks>();
+        final var continuation = new FlowContinuation(FLOW, 0, RailixValue.object(Map.of()));
+        try (MeshRuntime mesh = open(transport::set, ignored -> NOT_ADMITTED)) {
+            mesh.start();
+            final Callbacks callbacks = transport.get();
+            final FutureTask<Optional<AdmittedFlow>> request;
+            synchronized (mesh) {
+                final long deadline = System.nanoTime() + MILLISECONDS.toNanos(500);
+                request = new FutureTask<>(() -> callbacks.admit().tryAdmit(continuation, deadline));
+                final Thread reader = Thread.ofVirtual().start(request);
+                while (reader.getState() != Thread.State.BLOCKED && deadline - System.nanoTime() > 0) {
+                    Thread.sleep(1);
+                }
+                assertEquals(Thread.State.BLOCKED, reader.getState());
+                NANOSECONDS.sleep(deadline - System.nanoTime());
+            }
+            assertTrue(request.get(2, SECONDS).isEmpty());
+            final long nearDeadline = System.nanoTime() + MILLISECONDS.toNanos(10);
+            assertTrue(callbacks.admit().tryAdmit(continuation, nearDeadline).isEmpty());
+            callbacks.admit().tryAdmit(continuation, System.nanoTime() + SECONDS.toNanos(1)).orElseThrow().close();
+        }
+    }
+
+    @Test
     void placementStopsAfterPossibleAdmission() throws Exception {
         final List<PeerRef> attempted = new ArrayList<>();
         final List<Boolean> acknowledged = new ArrayList<>();
@@ -101,6 +130,20 @@ class MeshRuntimeTest {
             assertEquals(OUTCOME, offload(mesh, acknowledged::add));
             assertEquals(List.of(peer(4), peer(3), peer(2), peer(1)), attempted);
             assertEquals(List.of(true), acknowledged);
+        }
+    }
+
+    @Test
+    void aRefusalInTheLastTenMillisecondsEndsPlacement() throws Exception {
+        final List<PeerRef> attempted = new ArrayList<>();
+        try (MeshRuntime mesh = open(MeshRuntimeTest::joinPlacementPeers, (continuation, deadline) -> peer -> {
+            attempted.add(peer);
+            assertDoesNotThrow(() -> NANOSECONDS.sleep(deadline - System.nanoTime() - MILLISECONDS.toNanos(8)));
+            return NOT_ADMITTED;
+        }, ignored -> {}, () -> {})) {
+            mesh.start();
+            assertInstanceOf(RunResult.Rejected.class, offload(mesh, ignored -> fail("Every attempt was refused.")));
+            assertEquals(List.of(peer(4)), attempted);
         }
     }
 
@@ -228,13 +271,17 @@ class MeshRuntimeTest {
 
     private static MeshRuntime open(final Consumer<Callbacks> start, final Function<PeerRef, OffloadResult> attempt,
                                     final MeshTransport.AwaitReplies awaitReplies, final Runnable close) throws Exception {
+        return open(start, (continuation, deadline) -> attempt, awaitReplies, close);
+    }
+
+    private static MeshRuntime open(final Consumer<Callbacks> start, final MeshTransport.PrepareOffload prepare,
+                                    final MeshTransport.AwaitReplies awaitReplies, final Runnable close) throws Exception {
         final MeshStore store = new MeshStore(Path.of("identity.p12"), Path.of("identity.password"));
         final MeshConfig config = new MeshConfig(new UUID(0, 10), ENDPOINT, ENDPOINT, List.of(),
                 1, store, store, Optional.of(FLOW));
         return new MeshRuntime(config, "test-build", ignored -> fail("Received an invocation."),
                 (configured, build, callbacks) -> new MeshTransport(new UUID(0, 11),
-                        () -> start.accept(callbacks), (continuation, deadline) -> attempt,
-                        awaitReplies, close));
+                        () -> start.accept(callbacks), prepare, awaitReplies, close));
     }
 
     private static RunResult offload(final MeshRuntime mesh, final Consumer<Boolean> acknowledged) {

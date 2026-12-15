@@ -74,15 +74,13 @@ final class TlsMeshTransport {
     }
 
     private static void start(final State state) {
-        synchronized (state) {
-            if (state.closed || !state.callbacks.acceptingPeers().getAsBoolean()
-                    || state.acceptor.getState() != Thread.State.NEW) {
-                return;
-            }
-            state.acceptor.start();
-            for (final PeerEndpoint seed : state.config.bootstrap()) {
-                state.connections.execute(() -> dial(state, seed));
-            }
+        if (state.closed || !state.callbacks.acceptingPeers().getAsBoolean()
+                || state.acceptor.getState() != Thread.State.NEW) {
+            return;
+        }
+        state.acceptor.start();
+        for (final PeerEndpoint seed : state.config.bootstrap()) {
+            state.connections.execute(() -> dial(state, seed));
         }
     }
 
