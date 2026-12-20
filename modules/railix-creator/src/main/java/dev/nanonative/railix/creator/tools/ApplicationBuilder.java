@@ -1,4 +1,4 @@
-package dev.nanonative.railix.creator;
+package dev.nanonative.railix.creator.tools;
 
 import dev.nanonative.railix.core.project.CompileResult;
 import dev.nanonative.railix.core.project.WorkflowRuntime;
@@ -43,7 +43,7 @@ import java.util.jar.JarFile;
 import java.util.jar.JarOutputStream;
 
 /** Builds one deterministic, project-local executable application using only JDK tools. */
-final class ApplicationBuilder {
+public final class ApplicationBuilder {
     private static final int SERVICE_DESCRIPTOR_LIMIT = 1024 * 1024;
     private static final String GENERATED_CLASS =
             "dev/nanonative/railix/core/project/RailixApplication.class";
@@ -72,28 +72,32 @@ final class ApplicationBuilder {
         return api;
     }
 
-    static DevelopmentBuild build(
+    /** Builds or reuses a development JAR. Close the returned lease after launch or on failure. I/O failures propagate. */
+    public static DevelopmentBuild build(
             final Path projectFile,
             final CompileResult.Compiled compiled
     ) throws IOException {
         return (DevelopmentBuild) build(projectFile, compiled, true, Map.of(), true);
     }
 
-    static Artifact buildProduction(
+    /** Packages a compiled project with observation enabled. Compilation and publication failures propagate as I/O errors. */
+    public static Artifact buildProduction(
             final Path projectFile,
             final CompileResult.Compiled compiled
     ) throws IOException {
         return (Artifact) build(projectFile, compiled, false, Map.of(), true);
     }
 
-    static Artifact buildProduction(
+    /** Packages captured project documents with observation enabled. Rejects uncompiled input and propagates I/O failures. */
+    public static Artifact buildProduction(
             final Path projectFile,
-            final ProjectFiles.Build source
+            final ProjectSources.Build source
     ) throws IOException {
         return buildProduction(projectFile, source, true);
     }
 
-    static Artifact buildProduction(final Path projectFile, final ProjectFiles.Build source,
+    /** Packages a compiled snapshot with the selected observation mode. Rejects uncompiled input and propagates I/O failures. */
+    public static Artifact buildProduction(final Path projectFile, final ProjectSources.Build source,
                                     final boolean observation) throws IOException {
         if (!(source.result() instanceof CompileResult.Compiled compiled))
             throw new IllegalArgumentException("Cannot package a rejected project.");
@@ -120,7 +124,7 @@ final class ApplicationBuilder {
         final String mainClass = development
                 ? compiled.developmentLauncherClass()
                 : compiled.applicationClass();
-        final String sourceIdentity = ProjectFiles.identity(compiled);
+        final String sourceIdentity = ProjectSources.identity(compiled);
         final String baseKey = buildKey(compiled, runtime.entries(), development);
         final MessageDigest publication = Sha256.newDigest();
         update(publication, baseKey);
@@ -261,7 +265,8 @@ final class ApplicationBuilder {
         }
     }
 
-    static String key(final CompileResult.Compiled compiled) throws IOException {
+    /** Computes the development build key or reports an I/O failure reading runtime dependencies. */
+    public static String key(final CompileResult.Compiled compiled) throws IOException {
         return buildKey(compiled, runtime(
                 compiled.applicationDependencies(),
                 true,
@@ -269,7 +274,8 @@ final class ApplicationBuilder {
         ).entries(), true);
     }
 
-    static DevelopmentBuild reserve(final Artifact artifact) throws IOException {
+    /** Leases an existing artifact until close. Lock and lease failures propagate as I/O errors. */
+    public static DevelopmentBuild reserve(final Artifact artifact) throws IOException {
         final Path root = artifact.directory().getParent();
         synchronized (ApplicationBuilder.class) {
             try (FileChannel channel = FileChannel.open(
@@ -285,7 +291,8 @@ final class ApplicationBuilder {
         }
     }
 
-    static void delete(final Artifact artifact) throws IOException {
+    /** Deletes the builder's unused artifact directory, ignoring absent input and active leases. I/O failures propagate. */
+    public static void delete(final Artifact artifact) throws IOException {
         if (artifact == null) {
             return;
         }
@@ -303,7 +310,8 @@ final class ApplicationBuilder {
         }
     }
 
-    static void prune(final Artifact retained) throws IOException {
+    /** Removes inactive development builds beside the retained artifact. I/O failures propagate. */
+    public static void prune(final Artifact retained) throws IOException {
         final Path root = retained.directory().getParent();
         synchronized (ApplicationBuilder.class) {
             try (FileChannel channel = FileChannel.open(
@@ -324,8 +332,8 @@ final class ApplicationBuilder {
         }
     }
 
-    /** Returns false while publication ownership defers cleanup; live sibling runtimes are retained. */
-    static boolean cleanRuntime(final Artifact artifact) throws IOException {
+    /** Cleans stale runtime files and retains live ones. Returns false while publication defers cleanup. I/O failures propagate. */
+    public static boolean cleanRuntime(final Artifact artifact) throws IOException {
         final Path build = artifact.directory().getParent();
         synchronized (ApplicationBuilder.class) {
             try (FileChannel channel = FileChannel.open(
@@ -807,7 +815,7 @@ final class ApplicationBuilder {
                 }
                 final String name = entry.getName();
                 StepCatalog.artifactEntry(name);
-                if (reservedResources.contains(name) || name.startsWith(ProjectFiles.ARCHIVE_ROOT))
+                if (reservedResources.contains(name) || name.startsWith(ProjectSources.ARCHIVE_ROOT))
                     throw new IOException("DEPENDENCY_RESERVED_RESOURCE_FORBIDDEN: Dependency JAR cannot provide generated application resource: " + name + ".");
                 if (entry.getSize() < 0 || entry.getSize() > StepCatalog.MAX_ARTIFACT_ENTRY_BYTES) {
                     throw new IOException("DEPENDENCY_ARTIFACT_ENTRY_SIZE_LIMIT: Dependency entry exceeds "
@@ -921,7 +929,7 @@ final class ApplicationBuilder {
     ) {
         final MessageDigest digest = Sha256.newDigest();
         update(digest, "railix-application-v5");
-        update(digest, ProjectFiles.identity(compiled));
+        update(digest, ProjectSources.identity(compiled));
         update(digest, development ? "development" : "production");
         update(digest, Runtime.version().toString());
         update(digest, System.getProperty("java.vendor"));
@@ -1171,7 +1179,8 @@ final class ApplicationBuilder {
         }
     }
 
-    static final class GeneratedCompilationException extends IOException {
+    /** A build failure with a diagnostic code for the editor. */
+    public static final class GeneratedCompilationException extends IOException {
         private final String code;
 
         private GeneratedCompilationException(final String code, final String message) {
@@ -1201,7 +1210,8 @@ final class ApplicationBuilder {
             return result;
         }
 
-        String code() {
+        /** Returns the diagnostic code for the rejected build. */
+        public String code() {
             return code;
         }
     }
@@ -1312,7 +1322,8 @@ final class ApplicationBuilder {
     private sealed interface Published permits Artifact, DevelopmentBuild {
     }
 
-    record Artifact(
+    /** Locations and identity of a published application in the project build directory. */
+    public record Artifact(
             Path directory,
             Path source,
             Path classes,
@@ -1321,7 +1332,7 @@ final class ApplicationBuilder {
             long builtAt,
             boolean reused
     ) implements Published {
-        Artifact {
+        public Artifact {
             directory = directory.toAbsolutePath().normalize();
             source = source.toAbsolutePath().normalize();
             classes = classes.toAbsolutePath().normalize();
@@ -1329,7 +1340,8 @@ final class ApplicationBuilder {
         }
     }
 
-    static final class DevelopmentBuild implements Published, AutoCloseable {
+    /** Holds the publication lease while the editor starts the development application. */
+    public static final class DevelopmentBuild implements Published, AutoCloseable {
         private final Artifact artifact;
         private final ArtifactLease publication;
 
@@ -1339,11 +1351,13 @@ final class ApplicationBuilder {
             publication = ArtifactLease.acquire(artifact.directory().resolve(".railix-runtime"));
         }
 
-        Artifact artifact() {
+        /** Returns the leased artifact. */
+        public Artifact artifact() {
             return artifact;
         }
 
-        Path jar() {
+        /** Returns the executable JAR of the leased artifact. */
+        public Path jar() {
             return artifact.jar();
         }
 

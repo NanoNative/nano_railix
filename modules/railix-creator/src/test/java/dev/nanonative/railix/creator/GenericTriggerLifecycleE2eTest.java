@@ -6,6 +6,8 @@ import dev.nanonative.railix.core.step.StepDefinition;
 import dev.nanonative.railix.core.value.RailixJson;
 import dev.nanonative.railix.core.value.RailixValue;
 import dev.nanonative.railix.core.value.ValueShape;
+import dev.nanonative.railix.creator.tools.ApplicationBuilder;
+import dev.nanonative.railix.creator.tools.ProjectSources;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -309,7 +311,7 @@ final class GenericTriggerLifecycleE2eTest {
             final var document = CreatorServerE2eSupport.object(CreatorServerE2eSupport.request(
                     creator.baseUri(), "GET", "/api/project", "").body());
             assertThat(document.values().get("project")).isEqualTo(((RailixJson.Parsed) RailixJson.parse(
-                    ProjectFiles.identify(accepted, true))).value());
+                    ProjectSources.identify(accepted, true))).value());
             assertThat(Files.readString(project.resolveSibling("railix.examples.json"))).isEqualTo(persistedExamples);
             final var after = CreatorServerE2eSupport.application(creator.baseUri());
             assertThat(after.values().get("fingerprint")).isEqualTo(before.values().get("fingerprint"));

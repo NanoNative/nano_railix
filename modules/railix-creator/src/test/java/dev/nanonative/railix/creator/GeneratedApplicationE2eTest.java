@@ -7,6 +7,8 @@ import dev.nanonative.railix.core.step.StepDefinition;
 import dev.nanonative.railix.core.value.RailixJson;
 import dev.nanonative.railix.core.value.RailixValue;
 import dev.nanonative.railix.core.value.ValueShape;
+import dev.nanonative.railix.creator.tools.ApplicationBuilder;
+import dev.nanonative.railix.creator.tools.ProjectSources;
 import dev.nanonative.railix.development.ArtifactLease;
 import dev.nanonative.railix.stdlib.StandardStepHandlers;
 import org.junit.jupiter.api.Test;
@@ -896,7 +898,7 @@ final class GeneratedApplicationE2eTest {
     @Test
     void authHttpExampleRoutesPathsAndMethods() throws Exception {
         final Path project = CreatorProjects.copyExample("auth-http-app", directory.resolve("auth-example"));
-        final var build = ProjectFiles.build(project, directory.resolve("railix-home"), false);
+        final var build = ProjectSources.build(project, directory.resolve("railix-home"), false);
         assertThat(build.result()).isInstanceOf(CompileResult.Compiled.class);
         final Path jar = ApplicationBuilder.buildProduction(project, build).jar();
         record RequestCase(String method, String path, String body, int status, String expected) {}
@@ -2185,7 +2187,7 @@ final class GeneratedApplicationE2eTest {
             final StepCatalog catalog
     ) throws IOException {
         final String inputs = Files.exists(project.resolveSibling("railix.examples.json"))
-                ? ProjectFiles.inputs(source, ProjectFiles.read(project).source()) : source;
+                ? ProjectFiles.inputs(source, ProjectSources.read(project).source()) : source;
         final CompileResult result = ProjectCompiler.compileApplication(inputs, catalog);
         assertThat(result).isInstanceOf(CompileResult.Compiled.class);
         return ApplicationBuilder.buildProduction(project, (CompileResult.Compiled) result);

@@ -3,6 +3,9 @@ package dev.nanonative.railix.creator;
 import dev.nanonative.railix.core.value.RailixJson;
 import dev.nanonative.railix.core.value.RailixValue;
 import dev.nanonative.railix.core.runtime.ObservationServer;
+import dev.nanonative.railix.creator.tools.ApplicationBuilder;
+import dev.nanonative.railix.creator.tools.CustomSteps;
+import dev.nanonative.railix.creator.tools.ProjectSources;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -148,7 +151,7 @@ final class CustomStepsE2eTest extends CreatorServerE2eSupport {
         final String saved = "{\"format\":1,\"steps\":[" + method("Normalize", source) + "]}";
         // Editing a closed workspace is supported; every source build must reapply Creator's policy.
         Files.writeString(custom, saved);
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> ProjectFiles.build(project, directory.resolve("railix-home"), true))
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> ProjectSources.build(project, directory.resolve("railix-home"), true))
                 .isInstanceOf(java.io.IOException.class).hasMessageContaining("Dynamic API");
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> start(project))
                 .isInstanceOf(java.io.IOException.class).hasMessageContaining("Dynamic API");
@@ -163,16 +166,16 @@ final class CustomStepsE2eTest extends CreatorServerE2eSupport {
         final int additionBytes = 1 + next.getBytes(StandardCharsets.UTF_8).length;
         final String prefix = "{\"format\":1,\"steps\":[{\"name\":\"Seed\",\"source\":\"public static boolean seed() { return true; } /*";
         final String suffix = "*/\"}]}";
-        final int paddingBytes = ProjectFiles.MAX_DOCUMENT_BYTES - additionBytes
+        final int paddingBytes = ProjectSources.MAX_DOCUMENT_BYTES - additionBytes
                 - prefix.getBytes(StandardCharsets.UTF_8).length - suffix.getBytes(StandardCharsets.UTF_8).length;
         // Multibyte source makes a character-count check insufficient.
         Files.writeString(source, prefix + "é".repeat(paddingBytes / 2) + " ".repeat(paddingBytes % 2) + suffix);
-        assertThat(Files.size(source)).isEqualTo(ProjectFiles.MAX_DOCUMENT_BYTES - additionBytes);
+        assertThat(Files.size(source)).isEqualTo(ProjectSources.MAX_DOCUMENT_BYTES - additionBytes);
 
         try (var creator = start(project)) {
             final var accepted = request(creator.baseUri(), "POST", "/api/custom-steps", next);
             assertThat(accepted.statusCode()).as(accepted.body()).isEqualTo(200);
-            assertThat(Files.size(source)).isEqualTo(ProjectFiles.MAX_DOCUMENT_BYTES);
+            assertThat(Files.size(source)).isEqualTo(ProjectSources.MAX_DOCUMENT_BYTES);
             final String catalog = request(creator.baseUri(), "GET", "/api/catalog", "").body();
             final var digest = MessageDigest.getInstance("SHA-256");
             final byte[] saved = digest.digest(Files.readAllBytes(source));
@@ -286,12 +289,12 @@ final class CustomStepsE2eTest extends CreatorServerE2eSupport {
             assertThat(((RailixValue.ObjectValue) result.values().get("context")).values().get("result"))
                     .isEqualTo(RailixValue.string(expected));
         }
-        final var source = ProjectFiles.build(project, directory.resolve("railix-home"), true);
+        final var source = ProjectSources.build(project, directory.resolve("railix-home"), true);
         final var first = ApplicationBuilder.buildProduction(project, source, false);
         final var sha256 = MessageDigest.getInstance("SHA-256");
         final byte[] original = sha256.digest(Files.readAllBytes(first.jar()));
         final var repeated = ApplicationBuilder.buildProduction(project,
-                ProjectFiles.build(project, directory.resolve("railix-home"), true), false);
+                ProjectSources.build(project, directory.resolve("railix-home"), true), false);
         assertThat(repeated.jar()).isEqualTo(first.jar());
         assertThat(sha256.digest(Files.readAllBytes(repeated.jar()))).as("Executable JAR bytes are repeatable").isEqualTo(original);
         try (var jar = new JarFile(first.jar().toFile())) {
@@ -306,7 +309,7 @@ final class CustomStepsE2eTest extends CreatorServerE2eSupport {
         assertThat(recovered.project()).isEqualTo(restored);
         assertThat(Files.readString(restored.resolveSibling(CustomSteps.FILE))).isEqualTo(Files.readString(project.resolveSibling(CustomSteps.FILE)));
         run(ApplicationBuilder.buildProduction(restored,
-                ProjectFiles.build(restored, directory.resolve("fresh-home"), false), false).jar(), expected, "  Hello RAILIX  ", ":ready");
+                ProjectSources.build(restored, directory.resolve("fresh-home"), false), false).jar(), expected, "  Hello RAILIX  ", ":ready");
     }
 
     @Test
@@ -325,7 +328,7 @@ final class CustomStepsE2eTest extends CreatorServerE2eSupport {
             assertThat(placed.statusCode()).as(placed.body()).isEqualTo(200);
         }
         final Path artifact = Files.copy(ApplicationBuilder.buildProduction(project,
-                ProjectFiles.build(project, home, true)).jar(), directory.resolve("running.jar"));
+                ProjectSources.build(project, home, true)).jar(), directory.resolve("running.jar"));
         final Process application = LiveApplicationE2eTest.start(artifact, home.getParent(), directory.resolve("application.log"));
         try {
             LiveApplicationE2eTest.await(() -> assertThat(ObservationServer.connections(home)).hasSize(1));
@@ -379,7 +382,7 @@ final class CustomStepsE2eTest extends CreatorServerE2eSupport {
             assertThat(awaitExampleView(creator.baseUri(), "normalize-case").body()).contains("hello railix");
         }
         run(ApplicationBuilder.buildProduction(project,
-                ProjectFiles.build(project, directory.resolve("railix-home"), false), false).jar(), "hello railix", "  Hello RAILIX  ");
+                ProjectSources.build(project, directory.resolve("railix-home"), false), false).jar(), "hello railix", "  Hello RAILIX  ");
     }
 
     @Test

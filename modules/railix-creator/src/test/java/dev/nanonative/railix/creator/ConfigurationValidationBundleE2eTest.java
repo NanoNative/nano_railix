@@ -6,6 +6,8 @@ import dev.nanonative.railix.core.step.StepCatalog;
 import dev.nanonative.railix.core.step.StepContractJson;
 import dev.nanonative.railix.core.value.RailixJson;
 import dev.nanonative.railix.core.value.RailixValue;
+import dev.nanonative.railix.creator.tools.ApplicationBuilder;
+import dev.nanonative.railix.creator.tools.ProjectSources;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -100,7 +102,7 @@ final class ConfigurationValidationBundleE2eTest extends CreatorServerE2eSupport
         final Path gate = Files.createDirectory(directory.resolve("gate"));
         final Path project = directory.resolve("railix.project.json");
         final String inputs = RailixJson.write(RailixValue.object(java.util.Map.of("value", RailixValue.string("gate:" + gate))));
-        final var documents = ProjectFiles.split(ProjectFiles.identify(source(inputs), true), ProjectFiles.EMPTY_EXAMPLES);
+        final var documents = ProjectSources.split(ProjectSources.identify(source(inputs), true), ProjectSources.EMPTY_EXAMPLES);
         Files.writeString(project, documents.project());
         final Path examples = directory.resolve("railix.examples.json");
         Files.writeString(examples, documents.examples());

@@ -4,6 +4,7 @@ import dev.nanonative.railix.core.project.CompileResult;
 import dev.nanonative.railix.core.project.ProjectCompiler;
 import dev.nanonative.railix.core.step.StepCatalog;
 import dev.nanonative.railix.core.step.StepDefinition;
+import dev.nanonative.railix.creator.tools.ApplicationBuilder;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;

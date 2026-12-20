@@ -7,6 +7,8 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import dev.nanonative.railix.core.runtime.ObservationServer;
+import dev.nanonative.railix.creator.tools.ApplicationBuilder;
+import dev.nanonative.railix.creator.tools.ProjectSources;
 
 import java.net.ServerSocket;
 import java.net.URI;
@@ -37,7 +39,7 @@ final class LiveApplicationE2eTest {
                    "examples":[{"name":"request","payload":{}}]}
                 ],"links":[{"from":"app.start","to":"api"},{"from":"api.next","to":"end"}]}
                 """.formatted(port));
-        final var source = ProjectFiles.build(project, directory.resolve("home/.railix"), true);
+        final var source = ProjectSources.build(project, directory.resolve("home/.railix"), true);
         assertThat(source.result()).isInstanceOf(dev.nanonative.railix.core.project.CompileResult.Compiled.class);
         final Path jar = ApplicationBuilder.buildProduction(project, source).jar();
         final Process app = new ProcessBuilder(List.of(Path.of(System.getProperty("java.home"), "bin/java").toString(),
@@ -95,7 +97,7 @@ final class LiveApplicationE2eTest {
                 .replace("\"id\":\"command\",\"use\":\"railix.trigger.http\",\"inputs\":{}", "\"id\":\"command\",\"use\":\"railix.trigger.http\",\"inputs\":{\"port\":0}")
                 .replace("\"payload\":[]", "\"payload\":{}");
         Files.writeString(project,original);
-        final var built=ProjectFiles.build(project,home,include);
+        final var built=ProjectSources.build(project,home,include);
         assertThat(built.result()).isInstanceOf(dev.nanonative.railix.core.project.CompileResult.Compiled.class);
         final Path artifact=Files.copy(ApplicationBuilder.buildProduction(project,built).jar(),directory.resolve("running.jar"));
         final Process app=start(artifact,directory.resolve("home"),directory.resolve("app.log"));
@@ -164,7 +166,7 @@ final class LiveApplicationE2eTest {
                 "links":[{"from":"app.start","to":"api"},{"from":"api.next","to":"end"}]}
                 """.formatted(port);
         Files.writeString(project,original);
-        final Path jar=Files.copy(ApplicationBuilder.buildProduction(project,ProjectFiles.build(project,home,true)).jar(),directory.resolve("live.jar"));
+        final Path jar=Files.copy(ApplicationBuilder.buildProduction(project,ProjectSources.build(project,home,true)).jar(),directory.resolve("live.jar"));
         Files.writeString(project,original.replace("\"port\":"+port,"\"port\":0"));
         final Process observed=start(jar,directory.resolve("home"),directory.resolve("live.log"));
         try {
@@ -217,7 +219,7 @@ final class LiveApplicationE2eTest {
         Files.writeString(project,CreatorProjects.grouping().replace("railix.trigger.cli","railix.trigger.http")
                 .replace("\"id\":\"command\",\"use\":\"railix.trigger.http\",\"inputs\":{}", "\"id\":\"command\",\"use\":\"railix.trigger.http\",\"inputs\":{\"port\":0}")
                 .replace("\"payload\":[]","\"payload\":{}"));
-        final var jar=Files.copy(ApplicationBuilder.buildProduction(project,ProjectFiles.build(project,home,true)).jar(),directory.resolve("live.jar"));
+        final var jar=Files.copy(ApplicationBuilder.buildProduction(project,ProjectSources.build(project,home,true)).jar(),directory.resolve("live.jar"));
         final Process observed=start(jar,directory.resolve("home"),directory.resolve("live.log"));
         try {
             await(()->assertThat(ObservationServer.connections(home)).hasSize(1));
@@ -269,7 +271,7 @@ final class LiveApplicationE2eTest {
         Files.writeString(project,CreatorProjects.grouping().replace("railix.trigger.cli","railix.trigger.http")
                 .replace("\"id\":\"command\",\"use\":\"railix.trigger.http\",\"inputs\":{}", "\"id\":\"command\",\"use\":\"railix.trigger.http\",\"inputs\":{\"port\":0}")
                 .replace("\"payload\":[]","\"payload\":{}"));
-        final var artifact=ApplicationBuilder.buildProduction(project,ProjectFiles.build(project,home,false)).jar();
+        final var artifact=ApplicationBuilder.buildProduction(project,ProjectSources.build(project,home,false)).jar();
         final Process app=start(artifact,directory.resolve("home"),directory.resolve("app.log"));
         try {
             await(()->assertThat(ObservationServer.connections(home)).hasSize(1));
@@ -294,7 +296,7 @@ final class LiveApplicationE2eTest {
     void observationOptOutKeepsCliExitAndExecutionUnchanged() throws Exception {
         final Path project=directory.resolve("railix.project.json");
         Files.writeString(project,CreatorProjects.nestedLowercase());
-        final var source=ProjectFiles.build(project,directory.resolve("home/.railix"),false);
+        final var source=ProjectSources.build(project,directory.resolve("home/.railix"),false);
         final Path artifact=ApplicationBuilder.buildProduction(project,source,false).jar();
         final Process app=start(artifact,directory.resolve("home"),directory.resolve("app.log"));
         try {
@@ -309,7 +311,7 @@ final class LiveApplicationE2eTest {
         Files.writeString(project,CreatorProjects.grouping().replace("railix.trigger.cli","railix.trigger.http")
                 .replace("\"id\":\"command\",\"use\":\"railix.trigger.http\",\"inputs\":{}", "\"id\":\"command\",\"use\":\"railix.trigger.http\",\"inputs\":{\"port\":0}")
                 .replace("\"payload\":[]","\"payload\":{}"));
-        final var jar=Files.copy(ApplicationBuilder.buildProduction(project,ProjectFiles.build(project,home,true)).jar(),directory.resolve("running.jar"));
+        final var jar=Files.copy(ApplicationBuilder.buildProduction(project,ProjectSources.build(project,home,true)).jar(),directory.resolve("running.jar"));
         final Process first=start(jar,directory.resolve("home"),directory.resolve("first.log"));
         final Process second=start(jar,directory.resolve("home"),directory.resolve("second.log"));
         try {
@@ -348,7 +350,7 @@ final class LiveApplicationE2eTest {
         Files.writeString(project,adjacent?original:original.replace("\"id\":\"lowercase-text\",\"use\":\"railix.field-manipulation\",\"inputs\":{}", "\"id\":\"lowercase-text\",\"use\":\"railix.branch\",\"inputs\":{\"routes\":[{\"outcome\":\"match\",\"inputs\":{},\"groups\":[]}]}")
                 .replace("\"lowercase-text.next\"","\"lowercase-text.otherwise\"")
                 .replace("{\"from\":\"return-text.next\"", "{\"from\":\"lowercase-text.match\",\"to\":\"end\"},{\"from\":\"return-text.next\""));
-        final var jar=Files.copy(ApplicationBuilder.buildProduction(project,ProjectFiles.build(project,home,true)).jar(),directory.resolve("running.jar"));
+        final var jar=Files.copy(ApplicationBuilder.buildProduction(project,ProjectSources.build(project,home,true)).jar(),directory.resolve("running.jar"));
         final Process app=start(jar,directory.resolve("home"),directory.resolve("app.log"));
         try {
             await(()->assertThat(ObservationServer.connections(home)).hasSize(1));

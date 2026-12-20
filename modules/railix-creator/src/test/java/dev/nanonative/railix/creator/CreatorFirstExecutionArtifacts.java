@@ -2,6 +2,7 @@ package dev.nanonative.railix.creator;
 
 import dev.nanonative.railix.core.project.CompileResult;
 import dev.nanonative.railix.core.project.ProjectCompiler;
+import dev.nanonative.railix.creator.tools.ApplicationBuilder;
 
 import javax.tools.DiagnosticCollector;
 import javax.tools.JavaFileObject;

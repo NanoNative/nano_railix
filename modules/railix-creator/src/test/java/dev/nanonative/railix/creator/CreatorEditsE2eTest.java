@@ -4,6 +4,7 @@ import dev.nanonative.railix.core.step.StepDefinition;
 import dev.nanonative.railix.core.value.RailixData;
 import dev.nanonative.railix.core.value.RailixJson;
 import dev.nanonative.railix.core.value.RailixValue;
+import dev.nanonative.railix.creator.tools.ProjectSources;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -181,7 +182,7 @@ final class CreatorEditsE2eTest extends CreatorServerE2eSupport {
             assertThat(links(after, "inserted.next")).containsExactly(link("inserted.next", "end"));
             assertThat(links(after, "choice.otherwise")).isEqualTo(links(before, "choice.otherwise"));
             assertThat(links(after, "otherwise.next")).isEqualTo(links(before, "otherwise.next"));
-            assertThat(ProjectFiles.read(directory.resolve("project.json")).source()).isEqualTo(RailixJson.write(after));
+            assertThat(ProjectSources.read(directory.resolve("project.json")).source()).isEqualTo(RailixJson.write(after));
         }
     }
 
