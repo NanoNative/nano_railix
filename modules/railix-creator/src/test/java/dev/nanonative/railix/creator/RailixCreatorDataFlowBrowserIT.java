@@ -474,6 +474,28 @@ final class RailixCreatorDataFlowBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag("responsive")
+    void timeSelectionShowsMillisecondsAndAcceptsAnExplicitOffset() {
+        preparePrimitiveSearch("{\"payload\":{\"value\":1.023}}", "toTime");
+        assertThat(page.locator("#steps-options [data-add-nested='text.to-time']")).hasCount(0);
+        page.locator("#steps-options [data-add-nested='number.to-time']").click();
+        final var result = page.locator("[data-preview-stage='0']");
+        assertThat(result).hasText("invalid");
+        page.locator("#steps-0-unit-option").selectOption("seconds");
+        assertThat(result).hasText("\"00:00:01.023\"");
+        page.locator("#steps-0-zone-present").check();
+        final var zone = page.locator("#steps-0-zone-value");
+        zone.fill("No/Such_Zone");
+        zone.press("Tab");
+        assertThat(page.locator("#steps-0-zone-error")).containsText("Europe/Berlin");
+        zone.fill("+05:30");
+        zone.press("Tab");
+        assertThat(result).hasText("\"05:30:01.023\"");
+        org.assertj.core.api.Assertions.assertThat(runResult()).isEqualTo(RailixValue.string("05:30:01.023"));
+        org.assertj.core.api.Assertions.assertThat(pageErrors).isEmpty();
+    }
+
+    @Test
     void installedRangeUsesItsOwnNamesOnTheLastTransformation() throws Exception {
         creator.close();
         GeneratedApplicationFixture.installedCatalog(directory, GenericContractSteps.Mask.class,

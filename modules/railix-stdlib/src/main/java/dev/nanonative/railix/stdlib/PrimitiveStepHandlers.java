@@ -11,12 +11,24 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.text.Normalizer;
+import java.time.DateTimeException;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeFormatterBuilder;
+import java.time.format.ResolverStyle;
+import java.time.temporal.TemporalQueries;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 
 /** Stateless primitive implementations kept separate from Creator catalog metadata. */
 public final class PrimitiveStepHandlers {
@@ -355,6 +367,103 @@ public final class PrimitiveStepHandlers {
                             .divide(BigDecimal.valueOf(100), 0, RoundingMode.CEILING)
                             .intValueExact() - 1;
             return value(ordered.get(rank));
+        }
+    }
+
+    /** Projects an instant or a calendar date onto an ISO date. */
+    public static final class ToDate {
+        /** Returns the date in the selected zone, or the source's date when no zone was supplied. */
+        public static StepResult process(final StepInput configuration, final StepInput input) {
+            return Temporal.DATE.convert(configuration, input);
+        }
+    }
+
+    /** Projects an instant or a clock reading onto a millisecond clock. */
+    public static final class ToTime {
+        /** Returns HH:mm:ss.SSS without borrowing the server's date or zone. */
+        public static StepResult process(final StepInput configuration, final StepInput input) {
+            return Temporal.TIME.convert(configuration, input);
+        }
+    }
+
+    /** Resolves unambiguous instants to epoch milliseconds. */
+    public static final class ToTimestamp {
+        /** Returns a signed, integral millisecond count without rounding or guessing a unit. */
+        public static StepResult process(final StepInput configuration, final StepInput input) {
+            return Temporal.TIMESTAMP.convert(configuration, input);
+        }
+    }
+
+    private enum Temporal {
+        DATE, TIME, TIMESTAMP;
+
+        private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss.SSS", Locale.ROOT);
+        private static final DateTimeFormatter DOTTED = strict("dd.MM.uuuu");
+        private static final DateTimeFormatter DAY_FIRST = strict("dd/MM/uuuu");
+        private static final DateTimeFormatter MONTH_FIRST = strict("MM/dd/uuuu");
+        private static final DateTimeFormatter DATE_TIME = new DateTimeFormatterBuilder()
+                .append(DateTimeFormatter.ISO_LOCAL_DATE_TIME).optionalStart().appendOffsetId().optionalEnd()
+                .toFormatter(Locale.ROOT).withResolverStyle(ResolverStyle.STRICT);
+        private static final Pattern EPOCH = Pattern.compile("[+-]?[0-9]++(?:\\.[0-9]++)?");
+
+        static DateTimeFormatter strict(final String pattern) {
+            return DateTimeFormatter.ofPattern(pattern, Locale.ROOT).withResolverStyle(ResolverStyle.STRICT);
+        }
+
+        StepResult convert(final StepInput configuration, final StepInput input) {
+            final RailixValue source = input.value("value");
+            try {
+                if (source instanceof RailixValue.StringValue raw
+                        && raw.value().length() > RailixData.MAX_CANONICAL_NUMBER_CHARACTERS) return invalid(input);
+                final Optional<ZoneId> zone = configuration.optionalValue("zone")
+                        .map(PrimitiveStepHandlers::text).map(ZoneId::of);
+                if (source instanceof RailixValue.NumberValue || EPOCH.matcher(text(source)).matches()) {
+                    final BigDecimal count = source instanceof RailixValue.NumberValue numeric
+                            ? numeric.value() : new BigDecimal(text(source));
+                    final boolean seconds = configuration.option("unit").equals("seconds");
+                    final long millis = (seconds ? count.scaleByPowerOfTen(3) : count).longValueExact();
+                    if (this == TIMESTAMP) return value(RailixValue.number(millis));
+                    return project(LocalDateTime.ofInstant(Instant.ofEpochMilli(millis), zone.orElse(ZoneOffset.UTC)));
+                }
+
+                final String raw = text(source);
+                if (raw.indexOf('T') < 0) {
+                    if (this == TIME && zone.isEmpty()) return clock(LocalTime.parse(raw), input);
+                    if (this != DATE) return invalid(input);
+                    final DateTimeFormatter format = raw.indexOf('.') >= 0 ? DOTTED
+                            : raw.indexOf('/') < 0 ? DateTimeFormatter.ISO_LOCAL_DATE
+                            : switch (configuration.option("date_order")) {
+                                case "day_first" -> DAY_FIRST;
+                                case "month_first" -> MONTH_FIRST;
+                                default -> DateTimeFormatter.ISO_LOCAL_DATE;
+                            };
+                    return value(RailixValue.string(LocalDate.parse(raw, format).toString()));
+                }
+
+                final var parsed = DATE_TIME.parse(raw);
+                final LocalDateTime local = LocalDateTime.from(parsed);
+                if (this != DATE && local.getNano() % 1_000_000 != 0) return invalid(input);
+                final ZoneOffset offset = parsed.query(TemporalQueries.offset());
+                if (offset != null) {
+                    if (this == TIMESTAMP) return value(RailixValue.number(local.toInstant(offset).toEpochMilli()));
+                    return project(zone.isPresent() ? LocalDateTime.ofInstant(local.toInstant(offset), zone.get()) : local);
+                }
+                if (zone.isEmpty()) return this == TIMESTAMP ? invalid(input) : project(local);
+                final List<ZoneOffset> offsets = zone.get().getRules().getValidOffsets(local);
+                if (offsets.size() != 1) return invalid(input);
+                return this == TIMESTAMP ? value(RailixValue.number(local.toInstant(offsets.getFirst()).toEpochMilli()))
+                        : project(local);
+            } catch (final DateTimeException | ArithmeticException | NumberFormatException invalid) {
+                return invalid(input);
+            }
+        }
+
+        StepResult project(final LocalDateTime local) {
+            return value(RailixValue.string(this == DATE ? local.toLocalDate().toString() : CLOCK.format(local)));
+        }
+
+        static StepResult clock(final LocalTime time, final StepInput input) {
+            return time.getNano() % 1_000_000 == 0 ? value(RailixValue.string(CLOCK.format(time))) : invalid(input);
         }
     }
 

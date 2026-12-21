@@ -173,7 +173,62 @@ final class PrimitiveGeneratedApplications implements AutoCloseable {
         final String inside = """
                 {"from":{"option":"position","inputs":{"index":1}},"to":{"option":"position","inputs":{"index":-1}}}
                 """;
+        final String seconds = """
+                {"unit":{"option":"seconds","inputs":{}}}
+                """;
+        final String berlin = "{\"zone\":\"Europe/Berlin\"}";
+        final String shifted = "\"2024-02-29T23:30:00.123-03:00\"";
+        final String utc = "{\"zone\":\"UTC\"}";
         return List.of(
+                new Transformation("number.to-date", "{}", "-1", "\"1969-12-31\""),
+                new Transformation("number.to-time", "{}", "-1", "\"23:59:59.999\""),
+                new Transformation("number.to-time", seconds, "1.023", "\"00:00:01.023\""),
+                new Transformation("number.to-date", seconds, "1704067200", "\"2024-01-01\""),
+                new Transformation("number.to-time", "{\"zone\":\"+05:30\"}", "7", "\"05:30:00.007\""),
+                new Transformation("number.to-date", "{\"zone\":\"-01:00\"}", "0", "\"1969-12-31\""),
+                new Transformation("number.to-timestamp", seconds, "-0.001", "-1"),
+                new Transformation("number.to-timestamp", "{}", "9223372036854775807", "9223372036854775807"),
+                new Transformation("number.to-timestamp", "{}", "-9223372036854775808", "-9223372036854775808"),
+                new Transformation("number.to-timestamp", "{}", "0.1", "\"kept\""),
+                new Transformation("number.to-timestamp", seconds, "9223372036854776", "\"kept\""),
+                new Transformation("text.to-date", "{}", "\"1704067200000\"", "\"2024-01-01\""),
+                new Transformation("text.to-date", "{}", "\"" + "9".repeat(1025) + "\"", "\"kept\""),
+                new Transformation("text.to-time", "{}", "\"2024-04-03T15:02:01\"", "\"15:02:01.000\""),
+                new Transformation("text.to-time", berlin, "\"2024-07-01T10:00:00Z\"", "\"12:00:00.000\""),
+                new Transformation("text.to-time", berlin, "\"2024-07-01T10:00:00\"", "\"10:00:00.000\""),
+                new Transformation("text.to-date", "{}", "\"2024-02-29\"", "\"2024-02-29\""),
+                new Transformation("text.to-date", "{}", "\"29.02.2024\"", "\"2024-02-29\""),
+                new Transformation("text.to-date", "{}", "\"2024-02-30\"", "\"kept\""),
+                new Transformation("text.to-date", "{}", "\"03/04/2025\"", "\"kept\""),
+                new Transformation("text.to-date", """
+                        {"date_order":{"option":"day_first","inputs":{}}}
+                        """, "\"03/04/2025\"", "\"2025-04-03\""),
+                new Transformation("text.to-date", """
+                        {"date_order":{"option":"month_first","inputs":{}}}
+                        """, "\"03/04/2025\"", "\"2025-03-04\""),
+                new Transformation("text.to-date", "{}", shifted, "\"2024-02-29\""),
+                new Transformation("text.to-date", utc, shifted, "\"2024-03-01\""),
+                new Transformation("text.to-time", "{}", shifted, "\"23:30:00.123\""),
+                new Transformation("text.to-time", utc, shifted, "\"02:30:00.123\""),
+                new Transformation("text.to-time", seconds, "\"1704067200.009\"", "\"00:00:00.009\""),
+                new Transformation("text.to-time", "{}", "\"15:30\"", "\"15:30:00.000\""),
+                new Transformation("text.to-time", "{}", "\"12:34:56.1234\"", "\"kept\""),
+                new Transformation("text.to-time", "{}", "\"24:00\"", "\"kept\""),
+                new Transformation("text.to-time", "{}", "\"2024-02-29\"", "\"kept\""),
+                new Transformation("text.to-time", "{\"fallback\":\"\"}", "\"\"", "\"\""),
+                new Transformation("text.to-date", "{\"fallback\":\"unknown\"}", "\"15:30\"", "\"unknown\""),
+                new Transformation("text.to-timestamp", "{}", "\"1970-01-01T01:00:00.123+01:00\"", "123"),
+                new Transformation("text.to-timestamp", "{}", "\"1970-01-01T00:00:00.0001Z\"", "\"kept\""),
+                new Transformation("text.to-timestamp", "{}", "\"+999999999-01-01T00:00:00Z\"", "\"kept\""),
+                new Transformation("text.to-timestamp", "{}", "\"9223372036854775807\"", "9223372036854775807"),
+                new Transformation("text.to-timestamp", "{}", "\"1970-01-01T00:00:00\"", "\"kept\""),
+                new Transformation("text.to-timestamp", utc, "\"1970-01-01T00:00:00\"", "0"),
+                new Transformation("text.to-timestamp", berlin, "\"1970-01-01T01:00:00\"", "0"),
+                new Transformation("text.to-timestamp", berlin, "\"2024-03-31T02:30:00\"", "\"kept\""),
+                new Transformation("text.to-timestamp", berlin, "\"2024-10-27T02:30:00\"", "\"kept\""),
+                new Transformation("text.to-timestamp", "{}", "\"-9223372036854775809\"", "\"kept\""),
+                new Transformation("text.to-timestamp", "{}", "\"2024-01-01\"", "\"kept\""),
+                new Transformation("text.to-timestamp", "{\"fallback\":0}", "\"not a date\"", "0"),
                 new Transformation("text.substring", filename, "\"shop.example/invoices/INV-42.pdf\"", "\"INV-42\""),
                 new Transformation("text.substring", filename, "\"invoices/INV-42.pdf\"", "\"kept\""),
                 new Transformation("text.substring", filename, "\"a/b/c\"", "\"kept\""),
