@@ -67,29 +67,22 @@ The checked-in wrapper downloads the pinned Maven version on first use. The norm
 ./mvnw test
 ```
 
-For a focused change, select its public-entrypoint suite without rebuilding the native image:
+For a Creator change, run one test class or method with the upstream smoke tests.
+This skips native packaging and fails if the selected test is missing.
 
 ```sh
-./mvnw -pl modules/railix-creator -am -Dtest=RailixValueNullContractTest,PeerFramesTest,PeerChannelTest,PrimitiveStepsCreatorProjectE2eTest,CreatorEditorE2eTest -Dsurefire.failIfNoSpecifiedTests=false test
+./scripts/test-creator.sh TransformGeneratedE2eTest
+./scripts/test-creator.sh 'RailixCreatorDataWorkbenchBrowserIT#inspectorFitsDesktopAndMobileViewport'
 ```
 
-For UI work, compile the reactor and run its browser suite directly:
+Focused browser tests use the desktop viewport by default. For asynchronous UI changes,
+use Playwright's retrying assertions to wait for the visible result after a canvas refresh.
+
+Before opening or merging a pull request, run the same command as GitHub Actions on the
+final changes. It runs `clean verify` including packaging and both browser viewports.
 
 ```sh
-./mvnw -pl modules/railix-creator -am test-compile failsafe:integration-test failsafe:verify -Dit.test=CreatorEditorBrowserIT -Dfailsafe.failIfNoSpecifiedTests=false
-```
-
-The focused unit-test command retains upstream smoke suites because each module requires a test.
-Check that the selected suite was discovered.
-Normal verification still requires every configured suite. For asynchronous UI changes, assert
-the visible result with Playwright's retrying assertions; a completed build does not mean its
-canvas refresh has finished.
-
-Before opening or merging a pull request, build and verify every generated application, package,
-and desktop/mobile browser scenario:
-
-```sh
-./mvnw clean verify
+./scripts/coverage.sh --batch-mode --no-transfer-progress -Drailix.test.forks=2
 ```
 
 Maven creates both the executable Creator JAR and the host-native Creator launcher during
