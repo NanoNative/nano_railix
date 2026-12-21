@@ -1411,6 +1411,31 @@ textarea[rows="1"] { min-height: var(--control-height); }
 
 .nested-step-summary > span:first-of-type {
   font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.nested-step-summary > span > small {
+  color: var(--muted);
+  font-weight: 400;
+  margin-left: 4px;
+}
+
+.nested-step-summary > .inspector-section {
+  margin: 4px 0 0;
+  padding: 0;
+}
+
+.nested-step-summary .check-line {
+  min-height: var(--control-height);
+  margin-bottom: 0;
+}
+
+.nested-step-summary output[data-no-value] {
+  color: var(--red);
+}
+
+.nested-step-summary:has(> span > output[data-no-value]) > span > small {
+  display: none;
 }
 
 .nested-step-summary output {

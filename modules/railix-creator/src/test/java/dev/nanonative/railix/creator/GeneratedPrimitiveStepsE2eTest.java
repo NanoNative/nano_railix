@@ -176,6 +176,32 @@ final class GeneratedPrimitiveStepsE2eTest {
             uppercaseKeepsEmptyTextEmpty                  | text.uppercase       | ""                                                       | ""
             trimUsesUnicodeStripRules                     | text.trim            | "\\u2003Railix\\u2003"                                    | "Railix"
             trimKeepsEmptyTextEmpty                       | text.trim            | ""                                                       | ""
+            camelCaseKeepsAnExistingWordBoundary          | text.camel-case      | "shippingAddress"                                        | "shippingAddress"
+            camelCaseRecognizesAcronymsAndDigits          | text.camel-case      | " HTTPServer_id-42 "                                     | "httpServerId42"
+            camelCaseIgnoresOnlySeparators                | text.camel-case      | " - _ . "                                                | ""
+            pascalCaseJoinsWords                          | text.pascal-case     | "my API response"                                        | "MyApiResponse"
+            snakeCaseSplitsAtAnAcronymBoundary            | text.snake-case      | "HTTPServer2Port"                                        | "http_server2_port"
+            snakeCaseRetainsCombiningMarks                | text.snake-case      | "Cafe\\u0301Menu"                                        | "cafe\\u0301_menu"
+            kebabCaseSkipsRepeatedSeparators              | text.kebab-case      | "  order___ID..Code  "                                   | "order-id-code"
+            kebabCaseLowercasesSupplementaryLetters       | text.kebab-case      | "\\ud801\\udc00 Zone"                                    | "\\ud801\\udc28-zone"
+            emptyIdentifierStaysEmpty                     | text.camel-case      | ""                                                       | ""
+            blankAcceptsEmptyText                         | text.is-blank        | ""                                                       | true
+            blankAcceptsUnicodeWhitespace                 | text.is-blank        | " \\t\\u2003"                                            | true
+            blankRejectsVisibleText                       | text.is-blank        | " 0 "                                                    | false
+            emptyPrefixIsANoOp                            | text.remove-prefix   | "item"                                                   | "item"
+            emptySuffixIsANoOp                            | text.remove-suffix   | "item"                                                   | "item"
+            wholeNumberCanHaveDecimalPlaces               | number.is-integer    | -2.000                                                   | true
+            aFractionBeyondDoublePrecisionIsNotAnInteger  | number.is-integer    | 9007199254740993.00000000001                             | false
+            anExponentCanRepresentAnInteger               | number.is-integer    | 1e4                                                      | true
+            listRemovesOnlyTopLevelNulls                  | list.remove-nulls    | [null,0,"",false,[null],{},null,0]                        | [0,"",false,[null],{},0]
+            listOfNullsBecomesEmpty                       | list.remove-nulls    | [null,null]                                              | []
+            listWithoutNullsStaysIntact                   | list.remove-nulls    | []                                                       | []
+            objectKeysFollowCanonicalJsonOrder            | object.keys          | {"z":0,"A":false,"a":null}                               | ["A","a","z"]
+            emptyObjectHasNoKeys                          | object.keys          | {}                                                       | []
+            lowercaseTrueIsAccepted                       | text.to-boolean      | "true"                                                   | true
+            lowercaseFalseIsAccepted                      | text.to-boolean      | "false"                                                  | false
+            decimalOneIsTrue                              | number.to-boolean    | 1.00                                                     | true
+            negativeZeroIsFalse                           | number.to-boolean    | -0.0                                                     | false
             trimPreservesInternalWhitespace               | text.trim            | "left\\t  right"                                          | "left\\t  right"
             normalizeSpaceUsesCharacterWhitespace         | text.normalize-space | "left\\u2003right"                                        | "left right"
             normalizeSpaceStripsOuterWhitespace           | text.normalize-space | "\\t  Railix\\n"                                          | "Railix"
@@ -245,6 +271,66 @@ final class GeneratedPrimitiveStepsE2eTest {
     ) {
         assertThat(result(primitive, input))
                 .isEqualTo(((RailixJson.Parsed) RailixJson.parse(expected)).value());
+    }
+
+    @Test
+    void objectKeysComposeWithListOperations() {
+        assertThat(result(List.of("object.keys", "list.size"), "{\"a\":null,\"b\":2}"))
+                .isEqualTo(RailixValue.number(2));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', quoteCharacter = '`', textBlock = """
+            text.remove-prefix | {"prefix":"INV-"} | "INV-INV-7"     | "INV-7"
+            text.remove-prefix | {"prefix":"INV-"} | "inv-7"         | "inv-7"
+            text.remove-suffix | {"suffix":".json"} | ".json.json"  | ".json"
+            text.remove-suffix | {"suffix":".json"} | "fileXjson"   | "fileXjson"
+            text.to-number     | {"fallback":0}     | "ABC"         | 0
+            text.to-number     | {"fallback":0}     | "00123"       | 0
+            text.to-number     | {"fallback":0}     | "123"         | 123
+            text.to-boolean    | {"fallback":false} | "TRUE"        | false
+            text.to-boolean    | {"fallback":false} | "true"        | true
+            number.to-boolean  | {"fallback":false} | 2             | false
+            number.to-boolean  | {"fallback":false} | 1             | true
+            """)
+    void configuredTransformationsApplyOnlyWhenNeeded(
+            final String primitive, final String config, final String input, final String expected
+    ) {
+        assertThat(configuredResult(primitive, config, input))
+                .isEqualTo(((RailixJson.Parsed) RailixJson.parse(expected)).value());
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', quoteCharacter = '`', textBlock = """
+            text.to-boolean   | "TRUE"
+            text.to-boolean   | " true "
+            text.to-boolean   | "1"
+            text.to-boolean   | ""
+            number.to-boolean | -1
+            number.to-boolean | 1.0000000000000000001
+            """)
+    void invalidBooleansLeaveTheSourceUnchangedForTheNextStep(final String id, final String input) {
+        final var original = context(input);
+        final var run = (RunResult.Succeeded) applications.run(applications.fallible(List.of(id)), original);
+        assertThat(run.context().values()).containsEntry("payload", original.values().get("payload"))
+                .containsEntry("result", ((RailixJson.Parsed) RailixJson.parse(input)).value());
+    }
+
+    @Test
+    void aFallbackDoesNotMaskAnIncompatibleSourceShape() {
+        final var id = "text.to-number";
+        final var application = applications.configured(List.of(id), id, "{\"fallback\":0}");
+        assertRuntimeIncompatible(application, id, "true", "string", "boolean");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "text.camel-case,string", "text.pascal-case,string", "text.snake-case,string", "text.kebab-case,string",
+            "text.remove-prefix,string", "text.remove-suffix,string", "text.is-blank,string", "text.to-boolean,string",
+            "number.is-integer,number", "number.to-boolean,number", "list.remove-nulls,array", "object.keys,object"
+    })
+    void transformationsRejectIncompatibleValuesBeforeRunning(final String id, final String shape) {
+        assertIncompatible(id, "false", shape, "boolean");
     }
 
     @Test

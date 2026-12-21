@@ -44,10 +44,9 @@ import java.math.BigDecimal;
  * <p>A unary Step uses the same authored-input grammar for its own configuration:</p>
  * {@snippet :
  * StepDefinition.named("text.prefix", "1")
- *         .receive("value", ValueShape.STRING)
+ *         .transform(ValueShape.STRING, ValueShape.STRING)
  *         .input("prefix", Input.json(ValueShape.STRING)
  *                 .defaultValue(RailixValue.string("railix:")))
- *         .returns("value", ValueShape.STRING)
  *         .implementation(Prefix.class);
  * }
  */
@@ -1417,6 +1416,25 @@ public final class StepDefinition {
             for (final String term : terms) {
                 searchTerms.add(requiredText(term, "Step search term"));
             }
+            return this;
+        }
+
+        /**
+         * Declares the ordinary receive and return ports named {@code value} for a transformation.
+         * The primary outcome defaults to {@code ok}. A provider can still declare configuration,
+         * additional outcomes, or an explicit primary outcome. This adds no special runtime behavior.
+         *
+         * @param from accepted value shape
+         * @param to successful result shape
+         * @return this builder
+         * @throws IllegalArgumentException if either shape is null
+         */
+        public Builder transform(final ValueShape from, final ValueShape to) {
+            final Port input = new Port("value", from);
+            final Port output = new Port("value", to);
+            receives.add(input);
+            returns.add(output);
+            if (primaryOutcome == null) primaryOutcome = "ok";
             return this;
         }
 
