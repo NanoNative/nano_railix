@@ -671,7 +671,8 @@ function renderDock() {
     const image=document.createElement('img');image.src=iconUrl(presentation.icon);image.alt='';image.className='portrait-icon';
     if(portrait.querySelector('img')?.src!==image.src)portrait.replaceChildren(image);
   } else state.world?.portrait(region || {id:operation.id,use:operation.use,kind:definition.kind}, portrait);
-  const linkedUses = state.editor.reuse?.count > 1 ? `<label class="linked-uses">Linked use <select data-linked-use aria-label="Linked uses">${state.editor.reuse.uses.map(use =>
+  const sharedProcess = state.editor.process?.owner && state.editor.process.node === state.selection.id;
+  const linkedUses = state.editor.reuse?.count > 1 ? `<label class="linked-uses">${sharedProcess ? 'Shared process' : 'Linked use'} <select data-linked-use aria-label="${sharedProcess ? 'Steps sharing this process' : 'Linked uses'}">${state.editor.reuse.uses.map(use =>
     `<option value="${html(use.node)}" ${(region ? use.group === region.group : use.node === state.selection.id) ? 'selected' : ''}>${html(use.label || use.name)}</option>`).join('')}</select></label>` : '';
   const source = state.groupDraft
     ? `<form id="group-draft" class="group-draft"><label>Name<input name="name" value="Group" required maxlength="128"></label>
@@ -681,7 +682,7 @@ function renderDock() {
     ${actions ? `<nav class="dock-actions" aria-label="Selection actions">${actions}</nav>` : ''}
     ${!app && !trigger ? `<nav class="dock-actions" aria-label="Reuse and grouping">
       ${!region ? `<button type="button" data-group-selection><i class="hud-symbol" data-symbol="group" aria-hidden="true"></i>Create group${state.selectedSteps.size ? ` (${state.selectedSteps.size})` : ''}</button>` : ''}
-      ${state.editor.reuse?.count > 1 ? `<button type="button" data-detach-use>Detach${state.editor.reuse.group ? ' group' : ''} (${state.editor.reuse.count})</button>` : ''}</nav>` : ''}
+      ${state.editor.reuse?.count > 1 ? `<button type="button" data-detach-use>Detach${sharedProcess ? ' process' : state.editor.reuse.group ? ' group' : ''} (${state.editor.reuse.count})</button>` : ''}</nav>` : ''}
     ${(state.editor.sources?.length || 0) > 1 && !region && !selectedExampleId() ? `<label class="observation-source">Example source <select data-observation-source aria-label="Example source">${state.editor.sources.map(source =>
       `<option value="${html(source.id)}" ${source.id === triggerFor(operation.id)?.id ? 'selected' : ''}>${html(source.name)}</option>`).join('')}</select></label>` : ''}
     `;
@@ -1351,7 +1352,7 @@ function selectWorldGroup(group, region) {
   state.groupDraft = null;
   state.editorRequest++;
   state.editorController?.abort();
-  state.editor = {...state.editor, reuse:null};
+  state.editor = {...state.editor, reuse:null, process:null};
   if (state.world.navigation.at(-1)?.id !== region) state.world.cancelFocus();
   state.regionSelection = state.world.scene.nodes.find(item => item.id === region);
   state.audio.cue(worldAppearance(state.regionSelection), true);
@@ -2517,7 +2518,7 @@ function groupListMarkup(groups, selected, inventory = groupInventory()) {
             style="--group-color:${html(group.color || "#147982")}">
       <strong>${html(groupName(group))}<small>${html((state.editor.groups[group.id]?.routes || []).join(' / '))}</small></strong>
       <span>${count(inventory.get(group.id) || 0, "Step")}</span>
-    </button>`).join("") || '<p class="empty-options">No matching groups.</p>'}</div>${groupPages()}`;
+    </button>`).join("") || '<p class="empty-options">No matching groups.</p>'}</div>${editorPages()}`;
 }
 
 function groupAssignment(operation) {
@@ -2652,7 +2653,8 @@ function renderFieldDiagnostics(operation) {
   const shown=new Set();
   document.querySelectorAll('[data-value-error]').forEach(value=>value.removeAttribute('data-value-error'));
   for(const issue of issues) {
-    const path = issue.code === "PROJECT_NESTED_INPUT_INCOMPATIBLE" && state.propagatingSteps.has(operation.use)
+    const path = issue.code === "PROJECT_NESTED_INPUT_INCOMPATIBLE"
+      && (state.propagatingSteps.has(operation.use) || state.editor.process?.owner)
       ? issue.path.replace(/\.use$/, "") : issue.path;
     const field=fields.find(field=>field.dataset.settingPath===path);
     if(!field)continue;
@@ -3830,9 +3832,25 @@ function jsonInput(operation, input, locator, value) {
 }
 
 function stepsInput(operation, input, locator, steps, scopeInputs, scopeBase) {
+  const top = locator.length === 2 && locator[0] === 'inputs' && definitionFor(operation)?.kind === 'step';
+  const process = top && state.editor.process?.node === operation.id ? state.editor.process : null;
+  const field = process && Object.hasOwn(process.fields, input.name) && process.fields[input.name];
+  const options = field?.options || [];
+  const shared = options.find(item => item.id === process.owner);
+  const name = stepPresentation(operation.id).name;
   return `
     <section class="inspector-section" data-input-name="${html(input.name)}">
       <div class="section-heading"><strong>${html(inputLabel(input.name))}</strong><span>Run in order</span></div>
+      ${field ? `<div class="process-choice">
+        <select data-process-input="${html(input.name)}" aria-label="Process">
+          <option value="" ${!steps.length && !shared ? 'selected' : ''}>No processing</option>
+          ${steps.length ? `<option value="local" data-local-process ${shared ? '' : 'selected'}>${shared ? 'Make local copy' : 'Local steps'}</option>` : ''}
+          ${options.map(item => `<option value="${html(item.id)}" ${item === shared ? 'selected' : ''}>${html(item.label || item.name)}</option>`).join('')}
+        </select>
+        ${shared ? `<span>Shared by ${count(state.editor.reuse.count, 'Step')}</span>` : ''}
+      </div>${editorPages(field.matches)}` : ''}
+      ${top && steps.length && !name && !process?.owner && !state.editor.reuse?.count
+        ? '<button type="button" class="name-process" data-name-process>Name Step to reuse</button>' : ''}
       ${programEditor(operation, input, locator, steps, scopeInputs, scopeBase)}
     </section>`;
 }
@@ -4131,7 +4149,7 @@ function groupPickerOptions() {
               style="--group-color:${html(group.color || "#147982")}">
         <strong>${html(groupName(group))}</strong>
         <small>${count(inventory.get(group.id) || 0, "Step")}</small>
-      </button>`).join("") || '<p class="empty-options">No group matches.</p>'}${groupPages()}`;
+      </button>`).join("") || '<p class="empty-options">No group matches.</p>'}${editorPages()}`;
 }
 
 function pickerOptions() {
@@ -6739,11 +6757,13 @@ async function drainWrites() {
       const step = selectedOperation();
       const primary = state.propagatingSteps.has(step?.use) && primaryOutcome(step);
       const destination = primary && outcomeTarget(step, primary);
+      const process = state.editor.process;
       void loadEditor(state.selection.id).then(loaded => {
         if (loaded !== "loaded") return;
         state.worldNodes = new Map(state.project.nodes.map(operation => [operation.id, operation]));
         state.worldGroups = new Map(state.creator.groups.map(group => [group.id, group]));
-        if (state.inspectorMode === "groups" || primary && destination !== outcomeTarget(step, primary)) render();
+        if (state.inspectorMode === "groups" || primary && destination !== outcomeTarget(step, primary)
+            || process?.node !== state.editor.process?.node || process?.owner !== state.editor.process?.owner) render();
         else applyExampleCoverage();
         void requestExampleEvidence();
       });
@@ -7225,9 +7245,9 @@ function groupInventory() {
   return new Map(Object.entries(state.editor.groups).map(([id, counts]) => [id, Number(counts.steps)]));
 }
 
-function groupPages() {
+function editorPages(matches = state.editor.group_matches) {
   const offset = Number(state.editor.offset);
-  const more = offset + 64 < Number(state.editor.group_matches);
+  const more = offset + 64 < Number(matches);
   return offset || more ? `<div class="inspector-actions">
     <button class="button" data-group-page="${Math.max(0, offset - 64)}" ${offset ? "" : "disabled"}>Previous</button>
     <button class="button" data-group-page="${offset + 64}" ${more ? "" : "disabled"}>Next</button>
@@ -7974,6 +7994,11 @@ document.addEventListener("click", event => {
     state.world?.leave();
     return;
   }
+  if (target.closest('[data-name-process]')) {
+    document.querySelector('#inspector-tab-appearance').click();
+    document.querySelector('#presentation-name')?.select();
+    return;
+  }
   const inspectorMode = target.closest("[data-inspector-mode]");
   if (inspectorMode) {
     closePathPicker();
@@ -8324,6 +8349,19 @@ document.addEventListener("change", event => {
   const target = event.target;
   if (target.id === 'project-import-source') { updateProjectImportPreview(); return; }
   if (target.matches('[data-linked-use]')) { void selectWorldNode(target.value).then(() => state.world.focus(target.value)); return; }
+  if (target.matches('[data-process-input]')) {
+    const node = state.selection.id;
+    const input = target.dataset.processInput;
+    const command = target.selectedOptions[0].hasAttribute('data-local-process')
+      ? {kind:'detach', node} : {kind:'process', node, input, from:target.value, id:opaqueId('process')};
+    target.selectedIndex = [...target.options].findIndex(option => option.defaultSelected);
+    void editorAction(command).then(() => {
+      if (state.selection.id !== node) return;
+      const choice = document.querySelector(`[data-process-input="${CSS.escape(input)}"]`);
+      choice?.focus({preventScroll:true});
+    });
+    return;
+  }
   if (target.matches('[data-observation-source]')) {
     selectExample(0, {id:target.value}); return;
   }

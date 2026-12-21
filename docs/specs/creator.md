@@ -263,10 +263,13 @@ authoring direction. The implemented subset is recorded below, and runtime group
   contents into another position or Flow. Copies MUST have independent identities. Later edits
   to the source MUST NOT change them.
 - **CR-002 (amended):** Creator MUST support explicitly linked occurrences of Step or group
-  contents. Shared-content edits MUST apply to all linked uses while leaving independent copies
-  unchanged. Field mappings are shared too, as explicitly selected by the user on 2026-09-27.
-  they are not per-occurrence overrides. One Flow MAY contain multiple occurrences of the same
-  shared contents. Different field mappings require detaching or copying independently.
+  contents. **Use linked** shares processing and field mappings. **Place copy** makes an
+  independent copy. One Flow MAY contain multiple uses of the same contents.
+  In **Process**, selecting a named Step on the same provider shares only its matching
+  top-level Steps input. Each placement keeps its source, destination and external routes.
+  For example, edit Trim and Uppercase once for both billing and shipping codes.
+  **Make local copy** keeps the current processing. **No processing** clears it locally.
+  Each action is one Undo. Existing whole-Step and group links retain their original scope.
 - **CR-003:** Copying and sharing MUST resolve to ordinary materialized Steps and links before
   compilation. Neither compiler nor application may require group identity, a group interpreter
   or Creator availability to execute the result. Functional edits require a new application build;
@@ -481,7 +484,10 @@ One functional JSON remains the source of truth. Spatial indexes, recursive regi
 camera, and scene caches are rebuilt, not persisted. Only user-authored presentation is stored in
 the optional second JSON. Its `reuse` entries contain a relationship ID and uses, each with a stable
 ID, an optional group ID and a role-to-materialized-Step mapping. Processing and internal wiring
-remain in the functional project. They must agree across corresponding members. External
+remain in the functional project. A relationship with an optional `input` identifies just one
+ordered program per placement. Only that program and the provider must agree. The picker uses
+the first remaining Step's name and shows up to 64 alternatives plus the current choice.
+Removing a placement keeps the remaining Steps. Fewer than two placements need no link. External
 continuations and per-use appearance remain local. Removing metadata removes shared editing,
 not the materialized processing or its execution behavior.
 Compiler and built application remain unaware of both scene and metadata.
@@ -500,7 +506,7 @@ keyed by source port with all of that port's targets retained. Removing an entry
 An editor action contains `revision`, `creator_revision` and `command`, with optional `preview`
 and `catalog_revision`. The browser supplies the catalog revision to reject actions against
 definitions that changed in another tab.
-Commands cover patches, connections, grouping, copy, reuse, detach, deletion, Undo and Redo.
+Commands cover patches, connections, grouping, copy, reuse, process, detach, deletion, Undo and Redo.
 Preview validates the proposed graph and metadata without building or persisting them.
 Successful responses contain revisions, history availability, selection, workspace and
 application facts, not the documents. The original compiler and metadata validators still own
