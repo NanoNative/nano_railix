@@ -1023,7 +1023,7 @@ final class DevelopmentRuntimeGeneratedApplicationE2eTest {
     }
 
     @Test
-    void boundedExampleSnapshotsRemainAvailableWhileTwoLargeResponsesAreBackpressured(
+    void rejectedExampleQueriesFreeTheirReaderWhileLargeResponsesKeepTheirs(
             @TempDir final Path workspace
     ) throws Exception {
         final DevelopmentRuntimeGeneratedProcess.Build projected = DevelopmentRuntimeGeneratedProcess.build(
@@ -1037,8 +1037,17 @@ final class DevelopmentRuntimeGeneratedApplicationE2eTest {
             awaitExamples(child, uri, 1, Duration.ofSeconds(60));
             try (Socket aggregate = managementGet(uri, "/v1/examples/steps/8")) {
                 assertThat(readHeaders(aggregate.getInputStream())).startsWith("HTTP/1.1 200");
+                final String path = "/v1/examples/query";
+                for (final String query : List.of("{\"groups\":{\"x\":[[0,1.5]]}}", "{\"groups\":{\"x\":[[-1,0]]}}", "{", "[]")) {
+                    final var rejected = request(child, uri, TOKEN, "POST", path, query, null);
+                    assertThat(rejected.statusCode()).as(rejected.body()).isEqualTo(400);
+                    assertThat(rejected.body()).contains("INVALID_QUERY");
+                }
                 try (Socket view = managementGet(uri, "/v1/examples/command%3A0/steps/8")) {
                     assertThat(readHeaders(view.getInputStream())).startsWith("HTTP/1.1 200");
+                    assertThat(request(child, uri, TOKEN, "POST", path, emptyQuery(path), null))
+                            .extracting(HttpResponse::statusCode, HttpResponse::body)
+                            .containsExactly(503, "{\"reason\":\"saturated\",\"status\":\"unavailable\"}");
                     assertThat(request(
                             child, uri, TOKEN, "GET", "/v1/examples/status", "", null
                     ).statusCode()).isEqualTo(200);
