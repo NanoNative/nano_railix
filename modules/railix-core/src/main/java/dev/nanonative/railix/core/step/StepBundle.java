@@ -14,7 +14,10 @@ import java.util.TreeMap;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
-/** Build-time export and immutable storage of ordinary provider bundles. */
+/**
+ * Build-time export and immutable storage of ordinary provider bundles.
+ * Export preserves the modification time of an existing regular JAR with identical bytes.
+ */
 public final class StepBundle {
     static final String INDEX = "META-INF/railix/providers.index";
     static final String MANIFEST = "META-INF/railix/steps.json";
@@ -87,6 +90,9 @@ public final class StepBundle {
                     jar.closeEntry();
                 }
             }
+            // A new timestamp on an identical JAR forces Maven to recompile its consumers.
+            if (Files.isRegularFile(output, LinkOption.NOFOLLOW_LINKS) && Files.mismatch(temporary, output) == -1)
+                return output;
             Files.move(temporary, output, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             return output;
         } finally {

@@ -604,8 +604,8 @@ final class RailixCreatorWorkspaceBrowserIT extends RailixCreatorBrowserSupport 
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void insertingBeforeAnExistingStepKeepsItsRealExampleProjection() {
-        openProject(fourStepProject());
         selectTrigger();
         addManipulationAfterSelected();
         waitForText("#build-state", "Built");
@@ -1156,8 +1156,8 @@ final class RailixCreatorRoutingBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void deletingAFocusedStepRevealsItsSurvivingPredecessor() {
-        openProject(fourStepProject());
         selectWorldNode("two");
 
         clickOverview("#delete-step");
@@ -1168,8 +1168,8 @@ final class RailixCreatorRoutingBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void deletingAFocusedTriggerRevealsTheApplication() {
-        openProject(fourStepProject());
         selectWorldNode("command");
 
         clickOverview("#delete-step");
@@ -1831,8 +1831,8 @@ final class RailixCreatorRoutingBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void notEqualsAliasAddsABuildableDefaultThatReloadsPreviewsAndExecutes() {
-        openProject(choiceProject());
         chooseVisibleExample("command:0");
         selectWorldNode("choice");
         page.locator("[data-matcher-group='0'] [data-remove-predicate='0']").click();
@@ -1923,8 +1923,8 @@ final class RailixCreatorRoutingBrowserIT extends RailixCreatorBrowserSupport {
 
     @ParameterizedTest
     @ValueSource(strings = {"canvas"})
+    @Tag(CHOICE_PROJECT)
     void choiceBranchesExposeDistinctVisibleOutcomeLabels(final String variant) throws Exception {
-        openProject(choiceProject());
         page.locator("#open-settings").click();
         page.locator("#theme-variant").selectOption(variant);
         page.waitForFunction("variant => state.settings.theme_variant === variant && !state.themeError"
@@ -1938,8 +1938,8 @@ final class RailixCreatorRoutingBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void choiceRailsStartAtTheChoiceStationWithoutAGap() {
-        openProject(choiceProject());
 
         assertThat(page.evaluate("""
                 () => {
@@ -1957,8 +1957,8 @@ final class RailixCreatorRoutingBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void choiceRailsEndAtTheirOwnBranchStationsWithoutOvershooting() {
-        openProject(choiceProject());
 
         assertThat(page.evaluate("""
                 () => {
@@ -2016,8 +2016,8 @@ final class RailixCreatorRoutingBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void rollingBuiltApplicationExecutesTheMatchingChoiceExample() {
-        openProject(choiceProject());
         selectTrigger();
         page.locator(".run-result").waitFor();
 
@@ -2025,8 +2025,8 @@ final class RailixCreatorRoutingBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void rollingBuiltApplicationExecutesTheOtherwiseChoiceExample() {
-        openProject(choiceProject());
         selectTrigger();
         page.locator(".run-result").waitFor();
 
@@ -2034,8 +2034,8 @@ final class RailixCreatorRoutingBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void choicePreviewShowsTheBuiltMatcherPredicateStage() {
-        openProject(choiceProject());
         chooseVisibleExample("command:0");
 
         selectWorldNode("choice");
@@ -2579,8 +2579,8 @@ final class RailixCreatorAuthoringBrowserIT extends RailixCreatorBrowserSupport 
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void triggerExampleSelectionChangesTheRealRouteWithoutRebuilding() throws Exception {
-        openProject(choiceProject());
         final String project = Files.readString(directory.resolve("project.json"));
         final String metadata = creatorMetadata();
         final String pid = applicationPid();
@@ -3596,8 +3596,8 @@ final class RailixCreatorCompositionBrowserIT extends RailixCreatorBrowserSuppor
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void oneGroupCreatesOneRegionPerDisconnectedBranchWithoutChangingSteps() {
-        openProject(choiceProject());
 
         createGroup("matched", "otherwise");
 
@@ -3669,8 +3669,8 @@ final class RailixCreatorCompositionBrowserIT extends RailixCreatorBrowserSuppor
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void doubleClickingADisconnectedRegionLabelFocusesOnlyThatRegion() {
-        openProject(choiceProject());
         createGroup("matched", "otherwise");
         page.locator("[data-inspector-mode=inspect]").click();
         page.locator("#close-inspector").click();
@@ -3696,8 +3696,8 @@ final class RailixCreatorCompositionBrowserIT extends RailixCreatorBrowserSuppor
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void insertingBetweenGroupedStepsInheritsTheGroup() {
-        openProject(fourStepProject());
         final String group = createGroup("one", "two");
         selectWorldNode("one");
 
@@ -3768,8 +3768,8 @@ final class RailixCreatorCompositionBrowserIT extends RailixCreatorBrowserSuppor
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void groupColorPersistsOnEveryDerivedRegionWithoutRestarting() {
-        openProject(choiceProject());
         createGroup("matched", "otherwise");
         final String pid = applicationPid();
 
@@ -3790,8 +3790,8 @@ final class RailixCreatorCompositionBrowserIT extends RailixCreatorBrowserSuppor
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void storedGroupIconRemainsPortableWithoutAnIconChooser() {
-        openProject(choiceProject());
         createGroup("matched", "otherwise");
         final String pid = applicationPid();
 
@@ -3928,8 +3928,8 @@ final class RailixCreatorCompositionBrowserIT extends RailixCreatorBrowserSuppor
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void legacyOccurrenceMetadataMigratesToFlatAssignmentsAndDerivedRegions() {
-        openProject(fourStepProject());
         final String metadata = """
                 {"format":1,"steps":{},"groups":[{"id":"group-one","name":"Legacy","occurrences":[{
                   "id":"occurrence-one","flow":"command","parent":null,
@@ -4642,8 +4642,8 @@ final class RailixCreatorDataWorkbenchBrowserIT extends RailixCreatorBrowserSupp
     @Test
     @Tag("responsive")
     @Tag("browser-diagnostics")
+    @Tag(FOUR_STEP_PROJECT)
     void aKnownExampleResultRemainsVisibleWhenStepValuesCannotBeRead() {
-        openProject(fourStepProject());
         final var summaries = new ArrayList<String>();
         page.onRequest(request -> {
             if (request.url().endsWith("/api/examples/command%3A0/view")) summaries.add(request.url());
@@ -5761,17 +5761,18 @@ abstract class RailixCreatorBrowserSupport {
         }
     }
 
-    private Path template;
-    private String templateProject;
-    private String templateCreator;
+    static final String CHOICE_PROJECT = "choice-project";
+    static final String FOUR_STEP_PROJECT = "four-step-project";
+    private final Map<String, Path> templates = new LinkedHashMap<>();
+    private Path templateRoot;
     private Playwright playwright;
     private Browser browser;
     private List<Long> browserBaseline = List.of();
     private final Map<Long, ProcessHandle> playwrightProcesses = new LinkedHashMap<>();
 
     @BeforeAll
-    final void startBrowser(@TempDir final Path template) throws Exception {
-        this.template = template;
+    final void startBrowser(@TempDir final Path templateRoot) throws Exception {
+        this.templateRoot = templateRoot;
         final ProcessHandle testProcess = ProcessHandle.current();
         browserBaseline = testProcess.children().map(ProcessHandle::pid).toList();
         try {
@@ -5791,18 +5792,6 @@ abstract class RailixCreatorBrowserSupport {
                     .setArgs(List.of("--disable-audio-output"))
                     .setHeadless(true));
             capturePlaywrightProcesses();
-            // A fixed creation time keeps the fixture's procedural scenery repeatable.
-            Files.writeString(template.resolve("railix.creator.json"), """
-                    {"format":2,"created_at":1,"groups":[],"steps":{}}
-                    """);
-            try (CreatorServer ignored = CreatorServer.start(
-                    0,
-                    template.resolve("project.json"),
-                    template.resolve("railix-home")
-            )) {
-                templateProject = Files.readString(template.resolve("project.json"));
-                templateCreator = Files.readString(template.resolve("railix.creator.json"));
-            }
         } catch (final Exception | Error failure) {
             try {
                 stopBrowser();
@@ -5957,8 +5946,27 @@ abstract class RailixCreatorBrowserSupport {
                  "effects_volume":0.35,"music_volume":0.25,"music_enabled":true,"music":"","sounds":{}}
                 """);
         Files.writeString(directory.resolve("railix-home/icons/bolt.svg"), "<svg/>");
-        Files.writeString(directory.resolve("project.json"), templateProject);
-        Files.writeString(directory.resolve("railix.creator.json"), templateCreator);
+        // A class shares only the prepared files. Every test starts a new server and browser context.
+        final String project = test.getTags().contains(CHOICE_PROJECT) ? CHOICE_PROJECT
+                : test.getTags().contains(FOUR_STEP_PROJECT) ? FOUR_STEP_PROJECT : "empty";
+        Path template = templates.get(project);
+        if (template == null) {
+            template = Files.createTempDirectory(templateRoot, project);
+            final Path file = template.resolve("project.json");
+            if (!project.equals("empty")) {
+                final String source = project.equals(CHOICE_PROJECT) ? choiceProject() : fourStepProject();
+                Files.writeString(file, ProjectFiles.identify(source, true));
+            }
+            // A fixed creation time keeps the fixture's procedural scenery repeatable.
+            Files.writeString(template.resolve("railix.creator.json"), """
+                    {"format":2,"created_at":1,"groups":[],"steps":{}}
+                    """);
+            CreatorServer.start(0, file, template.resolve("railix-home")).close();
+            templates.put(project, template);
+        }
+        for (final String name : List.of("project.json", "railix.creator.json", "railix.examples.json")) {
+            if (Files.exists(template.resolve(name))) Files.copy(template.resolve(name), directory.resolve(name));
+        }
         copyTree(template.resolve(".railix/build"), directory.resolve(".railix/build"));
         creator = CreatorServer.start(0, directory.resolve("project.json"), directory.resolve("railix-home"));
         context = browser.newContext(new Browser.NewContextOptions().setDeviceScaleFactor(

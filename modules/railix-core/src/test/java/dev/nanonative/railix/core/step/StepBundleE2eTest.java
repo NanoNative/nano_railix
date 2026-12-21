@@ -5,11 +5,14 @@ import org.junit.jupiter.api.io.TempDir;
 import thirdparty.portable.PortableSteps;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.util.List;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Callable;
+import java.util.concurrent.Executors;
+import java.util.jar.JarFile;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -43,6 +46,37 @@ final class StepBundleE2eTest {
         assertThat(StepCatalog.bundleLock(first, store)).isEqualTo(StepCatalog.bundleLock(second, store));
         try (var files = Files.list(store)) {
             assertThat(files.toList()).hasSize(1);
+        }
+    }
+
+    @Test
+    void exportingAnUnchangedProviderPreservesTheBuildTimestampAndLeavesNoTemporaryFiles() throws Exception {
+        final Path jar = export("build");
+        final Path classes = jar.resolveSibling("classes");
+        final FileTime original = FileTime.fromMillis(1_000_000_000_000L);
+        Files.setLastModifiedTime(jar, original);
+
+        assertThat(StepBundle.write(classes, jar, PortableSteps.class, PortableSteps.definitions())).isEqualTo(jar);
+
+        assertThat(Files.getLastModifiedTime(jar)).isEqualTo(original);
+        try (var files = Files.list(jar.getParent())) {
+            assertThat(files.toList()).containsExactlyInAnyOrder(classes, jar);
+        }
+    }
+
+    @Test
+    void exportingAChangedResourceReplacesTheBundleEvenAtTheSameSize() throws Exception {
+        final Path jar = export("build");
+        final Path classes = jar.resolveSibling("classes");
+        final Path resource = Files.writeString(classes.resolve("example.txt"), "one");
+        StepBundle.write(classes, jar, PortableSteps.class, PortableSteps.definitions());
+        Files.writeString(resource, "two");
+
+        StepBundle.write(classes, jar, PortableSteps.class, PortableSteps.definitions());
+
+        try (var archive = new JarFile(jar.toFile());
+             var input = archive.getInputStream(archive.getJarEntry("example.txt"))) {
+            assertThat(input.readAllBytes()).isEqualTo("two".getBytes(StandardCharsets.UTF_8));
         }
     }
 

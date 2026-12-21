@@ -24,8 +24,8 @@ import static org.assertj.core.api.Assertions.within;
 final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     @ParameterizedTest
     @ValueSource(strings = {"immediate", "queued", "invalid", "editor"})
+    @Tag(FOUR_STEP_PROJECT)
     void anUnconfirmedEditRetainsDraftsUntilAnExplicitReload(final String scenario) throws Exception {
-        openProject(fourStepProject());
         selectWorldNode("one");
         if (scenario.equals("editor")) {
             clickAndWaitForCreatorSave(() -> {
@@ -106,8 +106,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
 
     @Test
     @Tag("responsive")
+    @Tag(CHOICE_PROJECT)
     void correctingAFieldClearsItsLocalErrorsBeforeTheSaveCompletes() {
-        openProject(choiceProject());
         selectWorldNode("command");
         openInspectorTab("examples");
         page.locator("#example-payload").fill("[");
@@ -140,8 +140,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
 
     @Test
     @Tag("responsive")
+    @Tag(CHOICE_PROJECT)
     void committingAFieldKeepsTheClickedNeighborFocused() {
-        openProject(choiceProject());
         selectWorldNode("command");
         openInspectorTab("examples");
         page.locator("#example-name").fill("renamed");
@@ -153,8 +153,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     @ParameterizedTest
     @Tag("responsive")
     @ValueSource(strings = {"overview", "appearance", "groups"})
+    @Tag(CHOICE_PROJECT)
     void committingAFieldDoesNotConsumeTheNextInspectorTabClick(final String mode) {
-        openProject(choiceProject());
         selectWorldNode("command");
         openInspectorTab("examples");
         page.locator("#example-name").fill("renamed");
@@ -168,8 +168,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     @ParameterizedTest
     @Tag("responsive")
     @ValueSource(strings = {"name", "context"})
+    @Tag(CHOICE_PROJECT)
     void saveCompletionPreservesAnUncommittedInspectorField(final String field) {
-        openProject(choiceProject());
         selectWorldNode("command");
         openInspectorTab("examples");
         final var held = new ArrayList<Route>();
@@ -326,8 +326,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void shiftSelectionReplacesSettingsWithTheGroupAction() {
-        openProject(fourStepProject());
         selectWorldNode("one");
         page.locator("#open-settings").click();
         page.evaluate("() => void state.world.focus('two')");
@@ -342,9 +342,9 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void selectingAnotherStationReplacesSettingsInTheSamePanel() {
         page.setDefaultTimeout(5000);
-        openProject(fourStepProject());
         selectWorldNode("one");
         page.locator("#open-settings").click();
         page.locator("#inspector-resize").press("ArrowLeft");
@@ -504,9 +504,9 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void deletingATriggerFromItsExampleEditorReturnsToTheApplication() {
         page.setDefaultTimeout(5000);
-        openProject(choiceProject());
         selectWorldNode("command");
         openInspectorTab("examples");
         page.locator("#delete-step").click();
@@ -785,8 +785,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
 
     @Test
     @Tag("responsive")
+    @Tag(FOUR_STEP_PROJECT)
     void groupAssignmentKeepsKeyboardFocusInsideAndReturnsToItsButton() {
-        openProject(fourStepProject());
         selectWorldNode("one");
         openInspectorTab("groups");
         page.locator("#choose-group").click();
@@ -805,8 +805,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void selectionUsesOneHeaderAndAnAlignedConnectionPanel() {
-        openProject(choiceProject());
         selectWorldNode("choice");
         page.locator("#inspector-identity h2").waitFor();
         final String name = page.locator("#inspector-identity h2").innerText();
@@ -860,8 +860,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void choosingADestinationEndsCancellationBeforeTheEditIsSaved() {
-        openProject(choiceProject());
         selectWorldNode("matched");
         final var held = new ArrayList<Route>();
         page.route("**/api/editor", route -> {
@@ -943,8 +943,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void rejectedExampleScopeWaitsForAnExplicitRetry() {
-        openProject(choiceProject());
         final var reads = new java.util.concurrent.atomic.AtomicInteger();
         page.route("**/api/scene/observations?**", route -> {
             if (route.request().url().contains("cases=")) {
@@ -964,8 +964,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void examplePickerOnlyOffersCasesThatReachTheSelectedStep() {
-        openProject(choiceProject());
         selectWorldNode("matched");
         page.waitForCondition(() -> page.locator("#visible-example option[value='command:0']").count() == 1
                 && page.locator("#visible-example option[value='command:1']").count() == 0);
@@ -1014,8 +1014,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void workbenchKeepsSecondaryNumbersOnTheSelection() {
-        openProject(fourStepProject());
         assertThat(page.locator("[data-world-id]:not(.selected) > .world-detail").allTextContents())
                 .allMatch(String::isBlank);
         assertThat(page.locator("[data-world-id]:not(.selected) > .world-duration:visible").count()).isZero();
@@ -1023,8 +1023,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void workbenchControlsUseOneQuietMaterialAndKeepRuntimeDetailsAvailable() {
-        openProject(fourStepProject());
         assertThat(page.locator("#open-settings").evaluate("element => getComputedStyle(element).boxShadow"))
                 .isEqualTo("none");
         assertThat(page.locator(".status-rail").innerText()).doesNotContain("PID", "Heap", "Last build");
@@ -1036,8 +1036,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void outcomeLabelsDoNotRepeatAnIdenticallyNamedDestination() {
-        openProject(choiceProject());
         assertThat(page.evaluate("""
                 async () => (await fetch('/api/creator', {method:'POST',headers:mutationHeaders(),body:JSON.stringify({
                   format:2,groups:[],steps:{matched:{name:'Match'},otherwise:{name:'Otherwise'}}})})).status
@@ -1119,8 +1119,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void locationBreadcrumbReturnsToThePreviousCameraAndKeepsTheExample() {
-        openProject(fourStepProject());
         final String group = createGroup("one", "two");
         chooseVisibleExample("command:0");
         page.locator("#zoom-fit").click();
@@ -1406,8 +1406,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void undoOfAnInsertedStepDoesNotLeaveItsGroupInError() {
-        openProject(fourStepProject());
         final String group = createGroup("one", "two");
         page.locator("[data-region-group='" + group + "']").first().click();
         page.waitForFunction("() => document.querySelector('#graph').dataset.cameraMoving === 'false'");
@@ -1873,8 +1873,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     @ParameterizedTest
     @Tag("responsive")
     @ValueSource(strings = {"pending", "failed", "invalid", "metadata", "example"})
+    @Tag(CHOICE_PROJECT)
     void cancellingReloadPreservesUnsavedWorkAndTheRunningEditor(final String change) throws Exception {
-        openProject(choiceProject());
         final boolean example = change.equals("example"), metadata = change.equals("metadata");
         selectWorldNode(example ? "command" : "matched");
         if (example) openInspectorTab("examples");
@@ -2032,8 +2032,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void refusedCanvasContextReleasesNewAssetsAndRetainsTheWorkingTheme() {
-        openProject(fourStepProject());
         page.evaluate("async()=>{await applyTheme();}");
         page.evaluate("""
                 () => {
@@ -2060,8 +2060,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void invalidLocalDefaultAtlasCannotDisableTheEmbeddedRenderer() throws Exception {
-        openProject(fourStepProject());
         final Path atlas = directory.resolve("railix-home/themes/foundry/variants/canvas/atlas.json");
         Files.createDirectories(atlas.getParent());
         Files.writeString(atlas, "{\"version\":0}");
@@ -2074,8 +2074,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void disposedRendererCannotReportALateAssetFailureOnItsReplacement() {
-        openProject(fourStepProject());
         page.evaluate("async()=>{await applyTheme();}");
         final var held = new ArrayList<com.microsoft.playwright.Route>();
         page.route("**/themes/foundry/variants/canvas/atlas.json", held::add);
@@ -2091,8 +2091,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void failedInitialThemeAndFallbackReportAnErrorWithoutAnUnhandledRejection() {
-        openProject(fourStepProject());
         page.route("**/api/themes", route -> route.fulfill(new com.microsoft.playwright.Route.FulfillOptions().setStatus(500)));
         page.route("**/api/themes/files/**", route -> route.fulfill(new com.microsoft.playwright.Route.FulfillOptions().setStatus(404)));
         assertThat(page.evaluate("""
@@ -2532,8 +2532,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
 
     @ParameterizedTest
     @ValueSource(strings = {"retry", "correct", "appearance", "during"})
+    @Tag(FOUR_STEP_PROJECT)
     void failedThirdPartyStartupRetainsOneStepAndCanRecover(final String recovery) throws Exception {
-        openProject(fourStepProject());
         final Path missing = directory.resolve("missing/lifecycle.log");
         final var definition = dev.nanonative.railix.core.step.StepDefinition.named("test.startup-log", "1")
                 .displayName("Startup log")
@@ -2755,8 +2755,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
 
     @ParameterizedTest
     @ValueSource(strings = {"signal", "circuit"})
+    @Tag(CHOICE_PROJECT)
     void characterVariantsAnimateAndReturnToExistingRenderers(final String theme) throws Exception {
-        openProject(choiceProject());
         final String source = Files.readString(directory.resolve("project.json")), pid = applicationPid();
         page.locator("#open-settings").click();
         selectTheme(theme + "/theme.css");
@@ -2823,8 +2823,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
 
     @Test
     @Tag("responsive")
+    @Tag(CHOICE_PROJECT)
     void worldStatusSharesTheSettingsAndAudioRow() {
-        openProject(choiceProject());
         assertThat(page.locator(".topbar > button").evaluateAll("""
                 buttons => {
                   const centers = buttons.map(button => {const r=button.getBoundingClientRect(); return r.y+r.height/2;});
@@ -2892,8 +2892,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void overviewPortraitFollowsThemeWithoutFollowingCameraScale() throws Exception {
-        openProject(choiceProject());
         selectWorldNode("choice");
         openInspectorTab("overview");
         assertThat(page.locator("#inspector-identity small").textContent()).isEqualTo("Step");
@@ -2921,8 +2921,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void embeddedBuildingThemeAndClassicCanBeSwitchedAndCopiedWithoutRebuilding() throws Exception {
-        openProject(choiceProject());
         final String source = Files.readString(directory.resolve("project.json"));
         final String pid = applicationPid();
         page.locator("#open-settings").click();
@@ -2958,8 +2958,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void comparisonCanBeChangedInPlaceWithoutLosingItsOperand() {
-        openProject(choiceProject());
         selectWorldNode("choice");
         final var comparison = page.locator("[data-replace-comparison]").first();
         assertThat(comparison.inputValue()).isEqualTo("value.equals");
@@ -2972,8 +2972,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void selectedStepKeepsItsGroupNameAfterManagingAnotherGroup() {
-        openProject(fourStepProject());
         assertThat(page.evaluate("""
                 async () => (await fetch('/api/creator',{method:'POST',headers:mutationHeaders(),body:JSON.stringify({
                   format:2,groups:Array.from({length:65},(_,i)=>({id:'group-'+i,name:'Group '+i})),
@@ -2994,8 +2994,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void appearanceEditsOnlyTheSelectedStep() throws Exception {
-        openProject(fourStepProject());
         final String source = Files.readString(directory.resolve("project.json"));
         final String pid = applicationPid();
         selectWorldNode("one");
@@ -3015,8 +3015,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void branchActionsUseTheSameReadableMaterialAsHudControls() {
-        openProject(choiceProject());
         chooseVisibleExample("command:0");
         selectWorldNode("choice");
         openInspectorTab("overview");
@@ -3030,8 +3030,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void hudMaterialPreservesTheSelectedInspectorTab() {
-        openProject(fourStepProject());
         selectWorldNode("one");
         assertThat(page.locator(".inspector-tabs button.active").evaluate(
                 "element => getComputedStyle(element).backgroundImage")).isEqualTo("none");
@@ -3043,8 +3043,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void groupManagementUsesTheSelectedRegionRatherThanThePreviousStep() {
-        openProject(fourStepProject());
         assertThat(page.evaluate("""
                 async () => (await fetch('/api/creator',{method:'POST',headers:mutationHeaders(),body:JSON.stringify({
                   format:2,groups:[{id:'first',name:'First'},{id:'second',name:'Second'}],
@@ -3061,8 +3061,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void failedGroupSelectionCannotDetachThePreviousLinkedStep() throws Exception {
-        openProject(fourStepProject());
         page.evaluate("""
                 async () => {
                   let view=await (await fetch('/api/editor?node=app')).json();
@@ -3097,8 +3097,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void coloredGroupUsesTheSharedSelectionAccent() throws Exception {
-        openProject(fourStepProject());
         final String group = createGroup("one", "two");
         page.locator("#presentation-color").fill("#aa6519");
         clickAndWaitForCreatorSave(() -> page.locator("#presentation-color").press("Tab"));
@@ -3111,8 +3111,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
 
     @ParameterizedTest
     @ValueSource(ints = {0, 1})
+    @Tag(CHOICE_PROJECT)
     void selectedExampleMovesCargoAndBeltSectionsIntoARecessedEnd(final int example) {
-        openProject(choiceProject());
         selectWorldNode("command");
         chooseExampleIndex(example);
         page.evaluate("() => void state.world.fit()");
@@ -3148,8 +3148,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void stepChooserSupportsKeyboardNavigationWithoutMovingTheCamera() {
-        openProject(fourStepProject());
         selectWorldNode("one");
         clickOverview("#add-next-step");
         final var search = page.locator("#step-search");
@@ -3169,8 +3169,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void selectionOpensInspectorAndSettingsRemainInTheRightHandHud() {
-        openProject(fourStepProject());
         page.locator("[data-world-id=one]").click();
         com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat(page.locator("#inspector")).isVisible();
         assertThat(page.locator("#selection-dock").count()).isZero();
@@ -3189,8 +3189,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     @Test
     @Tag("browser-diagnostics")
     @Tag("responsive")
+    @Tag(CHOICE_PROJECT)
     void typingAndEscapeInAnInputDoNotRunWorldShortcuts() {
-        openProject(choiceProject());
         selectWorldNode("choice");
         final var field=page.locator("#inspector-content [data-input-json]:not([type=checkbox])").first();
         field.fill("\"ef\"");
@@ -3225,8 +3225,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void comparisonEditorDoesNotExposeUnusedOperationLists() {
-        openProject(choiceProject());
         selectWorldNode("choice");
         assertThat(page.locator("#inspector").innerText()).doesNotContain("Transform value", "To Json", "Continue matcher");
         assertThat(page.locator(".condition-transforms").first().getAttribute("open")).isNull();
@@ -3235,8 +3235,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void musicPausesOnHideAndResumesTheSameSessionWithoutChangingPreferences() {
-        openProject(fourStepProject());
         page.locator("#open-settings").click();
         page.locator("#settings-music-tab").click();
         page.waitForFunction("() => !document.querySelector('#music-play').disabled");
@@ -3909,8 +3909,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void musicStopPersistsMuteAndSettingsPlayRestoresIt() {
-        openProject(fourStepProject());
         page.locator("#open-settings").click();
         page.locator("#settings-music-tab").click();
         page.waitForFunction("() => !document.querySelector('#music-play').disabled");
@@ -3950,8 +3950,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
 
     @ParameterizedTest
     @ValueSource(strings = {"app", "command", "matched"})
+    @Tag(CHOICE_PROJECT)
     void emptyFloorClearsSelectionWithoutEditingOrLosingTheExample(final String id) throws Exception {
-        openProject(choiceProject());
         selectWorldNode("command");
         chooseExampleIndex(1);
         selectWorldNode(id);
@@ -3971,8 +3971,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void escapeClosesTheInspectorBeforeClearingSelection() {
-        openProject(fourStepProject());
         selectWorldNode("one");
         page.keyboard().press("Escape");
         assertThat(page.locator("#inspector").isVisible()).isFalse();
@@ -3986,8 +3986,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void escapeAlsoClearsAVisualGroup() throws Exception {
-        openProject(fourStepProject());
         assertThat(page.evaluate("""
                 async () => (await fetch('/api/creator', {method:'POST', headers:mutationHeaders(), body:JSON.stringify({format:2,
                   groups:[{id:'prepare',name:'Preparation'}],steps:Object.fromEntries(['one','two','three','four'].map(id=>[id,{group:'prepare'}]))})})).status
@@ -4014,8 +4014,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void draggingTheFloorPreservesSelection() {
-        openProject(fourStepProject());
         selectWorldNode("one");
         page.locator("#close-inspector").click();
         final var floor = page.locator("#graph").boundingBox();
@@ -4030,8 +4030,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void escapeDismissesAudioWithoutClearingSelection() {
-        openProject(fourStepProject());
         selectWorldNode("one");
         page.locator("#close-inspector").click();
         page.locator("#open-settings").click();
@@ -4043,8 +4043,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void clearingSelectionSupersedesAnAlreadySuccessfulEditorResponse() {
-        openProject(choiceProject());
         page.evaluate("""
                 () => {
                   const fetch = window.fetch;
@@ -4080,8 +4080,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void hudUsesCssSymbolsWithConsistentQuietControls() {
-        openProject(fourStepProject());
         assertThat(page.locator(".build-indicator").evaluate("element => getComputedStyle(element).color"))
                 .as("Running keeps its green status color under the shared button material")
                 .isEqualTo("rgb(160, 220, 204)");
@@ -4116,8 +4116,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void clearingSelectionKeepsApplicationStatusUpdating() {
-        openProject(fourStepProject());
         selectWorldNode("command");
         page.waitForFunction("() => document.querySelector('#status-memory').textContent.startsWith('Heap ')");
         final var response = page.waitForResponse(result -> result.url().endsWith("/api/metrics"),
@@ -4132,8 +4132,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void groupTimingShowsTheSlowestStepAndSelectionKeepsTheInspectorOpen() throws Exception {
-        openProject(fourStepProject());
         assertThat(page.evaluate("""
                 async () => (await fetch('/api/creator', {method:'POST', headers:mutationHeaders(), body:JSON.stringify({format:2,
                   groups:[{id:'prepare',name:'Preparation'}],steps:Object.fromEntries(['one','two','three','four'].map(id=>[id,{group:'prepare'}]))})})).status
@@ -4175,8 +4175,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void replayAndPowerActuallyAnimateWithoutAdditionalExecutions() {
-        openProject(choiceProject());
         selectWorldNode("command");
         page.waitForFunction("() => document.querySelector('#graph').dataset.replaying === 'true'");
         assertWorldAnimation();
@@ -4202,8 +4202,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void minimapSeparatesMachinesFromTransport() {
-        openProject(choiceProject());
         page.locator("#world-map").waitFor();
         assertThat(page.locator(".map-cells i[data-kind=step]").count()).isPositive();
         assertThat(page.locator(".map-cells i[data-axis]:not([data-axis='0'])").count()).isPositive();
@@ -4213,8 +4213,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void foundryRadarHasReadableLandscapeContentAndASeparateCaption() throws Exception {
-        openProject(choiceProject());
         page.locator("#world-map").waitFor();
         final var bounds = page.locator("#world-map").boundingBox();
         final var content=page.locator("#world-map .map-content").boundingBox();
@@ -4232,8 +4232,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void radarConnectionsStopAtTheirTerminalMarkers() {
-        openProject(choiceProject());
         page.locator("#world-map").waitFor();
         assertThat(page.locator(".map-cells i[data-ports='2'], .map-cells i[data-ports='8']").count())
                 .as("Terminal connections have one real direction, not full crossing strokes").isPositive();
@@ -4243,8 +4243,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void minimapRetainsSelectionWhenTravellingAndClearsItOnDeselect() {
-        openProject(choiceProject());
         selectWorldNode("matched");
         awaitScene();
         com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat(page.locator(".map-cells i[data-selected=true]")).hasCount(1);
@@ -4268,8 +4268,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void factoryCursorLeavesHudControlsNative() {
-        openProject(choiceProject());
         final var graph = page.locator("#graph").boundingBox();
         page.mouse().move(graph.x+12, graph.y+220);
         assertThat(page.locator("#world-cursor").isVisible()).isTrue();
@@ -4284,8 +4284,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
 
     @ParameterizedTest
     @ValueSource(strings = {"matched", "otherwise"})
+    @Tag(CHOICE_PROJECT)
     void selectingAResultDoesNotInventAnError(final String id) {
-        openProject(choiceProject());
         page.locator("[data-world-id="+id+"]").click();
         openInspectorTab("overview");
         awaitScene();
@@ -4296,8 +4296,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void minimapShowsAnInvalidDraftWithoutPaintingSelectionAsAnError() {
-        openProject(choiceProject());
         selectWorldNode("matched");
         page.locator("#value-0-literal-value").fill("[");
         page.locator("#value-0-literal-value").press("Tab");
@@ -4314,8 +4314,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void minimapKeepsStateSeparateFromTheVisibleTimingLegend() {
-        openProject(fourStepProject());
         page.locator("#world-map").waitFor();
         page.locator("#example-time-scale").waitFor();
         assertThat(page.locator(".map-cells i").evaluateAll("marks=>marks.every(mark=>!mark.style.getPropertyValue('--heat'))"))
@@ -4326,8 +4326,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void disposingAnOldWorldAgainDoesNotClearTheReplacementRadar() {
-        openProject(fourStepProject());
         page.evaluate("""
                 async () => {
                   window.previousWorld = state.world;
@@ -4578,8 +4578,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void selectingNoExampleStopsReplayWithoutChangingTheApplication() throws Exception {
-        openProject(choiceProject());
         selectWorldNode("command");
         assertThat(page.locator("#visible-example option[value='']").count()).isEqualTo(1);
         page.waitForFunction("() => document.querySelector('#graph').dataset.replaying === 'true'");
@@ -4598,8 +4598,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void browserMotionPreferenceDoesNotHideOperationalReplay() {
-        openProject(choiceProject());
         selectWorldNode("command");
         page.waitForFunction("() => document.querySelector('#graph').dataset.replaying === 'true'");
         page.emulateMedia(new Page.EmulateMediaOptions().setReducedMotion(com.microsoft.playwright.options.ReducedMotion.REDUCE));
@@ -4619,8 +4619,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void applicationSuppliesPowerRatherThanTransport() {
-        openProject(choiceProject());
         page.evaluate("() => void state.world.fit()");
         awaitScene();
         assertThat(page.evaluate("() => state.world._surface.runs.some(run=>run.look.power)")).isEqualTo(true);
@@ -4697,8 +4697,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void invalidStepInputAlsoMarksItsCollapsedGroup() {
-        openProject(fourStepProject());
         final String group = createGroup("one", "two");
         selectWorldNode("one");
         page.locator("#value-0-literal-value").fill("[");
@@ -4720,8 +4720,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
 
     @Test
     @Tag("responsive")
+    @Tag(FOUR_STEP_PROJECT)
     void inspectorHeaderRemainsVisibleWhileItsFieldsScroll() {
-        openProject(fourStepProject());
         selectWorldNode("one");
         final var close = page.locator("#close-inspector").boundingBox();
         final var tabs = page.locator(".inspector-tabs").boundingBox();
@@ -4749,8 +4749,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void cssFactoryShapesRemainEditableInARealBranchingApplication() throws Exception {
-        openProject(choiceProject());
         final String functional = Files.readString(directory.resolve("project.json"));
         final String[][] stations = {{"command", "ellipse"}, {"choice", "diamond"},
                 {"matched", "rectangle"}, {"otherwise", "triangle"}};
@@ -4777,8 +4777,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
 
     @Test
     @Tag("responsive")
+    @Tag(FOUR_STEP_PROJECT)
     void buildDetailsDoNotReplaceTheSelectedStationOrOpenItsInspector() {
-        openProject(fourStepProject());
         selectWorldNode("one");
         page.locator("#close-inspector").click();
         page.locator(".build-indicator").click();
@@ -4794,8 +4794,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
 
     @Test
     @Tag("responsive")
+    @Tag(FOUR_STEP_PROJECT)
     void closingBuildDetailsKeepsAnAlreadyOpenInspectorAndItsSelection() {
-        openProject(fourStepProject());
         selectWorldNode("one");
         if (page.viewportSize().width <= 650) page.locator("#close-inspector").click();
         page.locator(".build-indicator").click();
@@ -4808,8 +4808,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void configureIsTheOnlyGeneralInspectorActionOnTheStationDock() {
-        openProject(fourStepProject());
         page.locator("[data-world-id=one]").click();
         assertThat(page.locator(".brand").count()).isZero();
         assertThat(page.locator("#selection-dock [data-open-panel]").count()).isZero();
@@ -4837,8 +4837,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
 
     @Test
     @Tag("responsive")
+    @Tag(CHOICE_PROJECT)
     void centralExampleChooserDoesNotPanTheWorldOrCoverItsTrigger() {
-        openProject(choiceProject());
         selectTrigger();
         page.locator("#close-inspector").click();
         clickOverview("#dock-focus");
@@ -4900,8 +4900,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void switchingTheDockExampleReadsItsRecordedRouteWithoutBuildingOrExecuting() throws Exception {
-        openProject(choiceProject());
         selectTrigger();
         page.locator(".run-result").waitFor();
         page.locator("#close-inspector").click();
@@ -4923,8 +4923,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void observationPollingPreservesTheExampleChooserAndRecordedValues() {
-        openProject(choiceProject());
         selectTrigger();
         page.locator(".run-result").waitFor();
         openInspectorTab("overview");
@@ -4938,8 +4938,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void closingConstructionPreservesTheInspectorSelectionWithoutEditingTheProject() throws Exception {
-        openProject(fourStepProject());
         selectWorldNode("one");
         page.locator("#close-inspector").click();
         final String before = Files.readString(directory.resolve("project.json"));
@@ -4952,8 +4952,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void groupEntryOffersItsInspectorAndAppearanceActions() throws Exception {
-        openProject(fourStepProject());
         final String group = createGroup("one", "two");
         page.locator("#close-inspector").click();
         page.locator("#scope-overview").click();
@@ -4973,8 +4973,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void insertingInsideEnteredGroupPreservesZoomAndUpdatesNavigation() {
-        openProject(fourStepProject());
         final String group = createGroup("one", "two");
         page.locator("[data-region-group='" + group + "']").first().click();
         page.waitForFunction("() => document.querySelector('#group-navigation:not([hidden])')?.textContent.includes('2 Steps')"
@@ -5011,8 +5011,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void selectingAGroupDismissesConstructionAndItsPlacementPreview() {
-        openProject(fourStepProject());
         final String group = createGroup("one", "two");
         selectTrigger();
         page.locator("#close-inspector").click();
@@ -5027,8 +5027,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void selectingAGroupSupersedesADelayedApplicationSelection() {
-        openProject(fourStepProject());
         final String group = createGroup("one", "two");
         page.locator("#close-inspector").click();
         page.evaluate("""
@@ -5062,8 +5062,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void deletingTheSelectedGroupRestoresItsStepsConstructionTools() {
-        openProject(fourStepProject());
         final String group = createGroup("one", "two");
         page.locator("#close-inspector").click();
         page.locator("[data-region-group='" + group + "']").first().click();
@@ -5092,8 +5092,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void selectingAStationKeepsTheCanvasAndContextualActionsVisible() {
-        openProject(fourStepProject());
         page.reload();
         waitForText("#build-state", "Built");
         page.evaluate("() => void state.world.focus('one')");
@@ -5128,8 +5128,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
 
     @Test
     @Tag("responsive")
+    @Tag(FOUR_STEP_PROJECT)
     void stationNamesStayWithinTheirReadableModuleLabels() {
-        openProject(fourStepProject());
         selectWorldNode("one");
         page.locator("#close-inspector").click();
         page.evaluate("() => void state.world.focus('one', 1)");
@@ -5147,8 +5147,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void appearanceControlsReflectTheDefaultMachineShape() {
-        openProject(fourStepProject());
         selectWorldNode("one");
         openInspectorTab("appearance");
         assertThat(page.locator("#presentation-aspect").inputValue()).isEqualTo(page.evaluate("() => String(RailixWorld.appearance.aspect)"));
@@ -5159,8 +5159,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
 
     @Test
     @Tag("responsive")
+    @Tag(FOUR_STEP_PROJECT)
     void choosingAStepPreviewsItsConnectionWithoutEditingTheProject() throws Exception {
-        openProject(fourStepProject());
         selectWorldNode("one");
         final String source = Files.readString(directory.resolve("project.json"));
         clickOverview("#add-next-step");
@@ -5175,8 +5175,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void filteringAwayAPreviewClearsTheProspectiveStep() {
-        openProject(fourStepProject());
         selectWorldNode("one");
         clickOverview("#add-next-step");
         page.locator("[data-add-step]").first().focus();
@@ -5188,8 +5188,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void acceptingAPlacementBuildsTheRealInsertedStep() throws Exception {
-        openProject(fourStepProject());
         selectWorldNode("one");
         final String before = applicationPid();
         clickOverview("#add-next-step");
@@ -5205,8 +5205,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void leavingAHoveredOptionRestoresTheKeyboardPlacementPreview() {
-        openProject(fourStepProject());
         selectWorldNode("one");
         awaitScene();
         clickOverview("#add-next-step");
@@ -5235,8 +5235,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
 
     @ParameterizedTest
     @ValueSource(strings = {"aspect", "roundness"})
+    @Tag(FOUR_STEP_PROJECT)
     void invalidShapeNumbersStayAtTheInputWithoutChangingTheDiagram(final String field) {
-        openProject(fourStepProject());
         selectWorldNode("one");
         openInspectorTab("appearance");
         final String metadata = creatorMetadata();
@@ -5249,8 +5249,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void stalledObservationsExpireMotionWithoutDiscardingTheSelectedExample() {
-        openProject(choiceProject());
         chooseVisibleExample("command:0");
         selectWorldNode("matched");
         page.waitForFunction("() => worldMotionActive() && currentWorldObservations()?.links.size > 0");
@@ -5277,8 +5277,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
 
     @ParameterizedTest
     @ValueSource(strings = {"rectangle", "ellipse", "triangle", "diamond"})
+    @Tag(FOUR_STEP_PROJECT)
     void appearanceShapeChangesOnlyMetadataAndSurvivesReload(final String shape) throws Exception {
-        openProject(fourStepProject());
         selectWorldNode("one");
         final String functional = Files.readString(directory.resolve("project.json"));
         final String pid = applicationPid();
@@ -5343,8 +5343,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void pathChoicesShowOnlyTheSelectedExamplesValues() {
-        openProject(choiceProject());
         selectTrigger();
         openInspectorTab("examples");
         chooseExampleIndex(1);
@@ -5358,8 +5358,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void aNewTargetShowsMissingBeforeAndItsRealWrittenValueAfter() {
-        openProject(fourStepProject());
         chooseVisibleExample("command:0");
         selectWorldNode("one");
         page.locator("[data-input-name='field'] [data-path-value='after']").waitFor();
@@ -5371,8 +5371,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void anUnreachedStepDoesNotDisplayMissingAsIfItRan() {
-        openProject(choiceProject());
         chooseVisibleExample("command:0");
         selectWorldNode("otherwise");
 
@@ -5392,8 +5392,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void inspectorClosePreservesSelectionExampleAndCamera() {
-        openProject(choiceProject());
         selectTrigger();
         openInspectorTab("examples");
         chooseExampleIndex(1);
@@ -5419,8 +5419,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void reselectingAStationOpensItsInspectorImmediately() {
-        openProject(choiceProject());
         selectTrigger();
         page.locator("#close-inspector").click();
         page.locator("[data-node-id='command']").click();
@@ -5432,8 +5432,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void escapeClosesThePathChooserBeforeTheInspectorWithoutChangingThePath() {
-        openProject(choiceProject());
         selectTrigger();
         final String before = page.locator("[data-open-path]").first().textContent();
         page.locator("[data-open-path]").first().click();
@@ -5448,15 +5448,15 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void diagramNeedsNoViewModeOrDiscoveryControl() {
-        openProject(choiceProject());
 
         assertThat(page.locator("[data-lens], #world-example, #world-objective").count()).isZero();
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void triggerExampleSelectionHighlightsItsRouteWithoutChoosingAView() {
-        openProject(choiceProject());
         selectTrigger();
         openInspectorTab("examples");
         chooseExampleIndex(1);
@@ -5468,8 +5468,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void selectedExampleSurvivesAppAndDownstreamInspection() {
-        openProject(choiceProject());
         selectTrigger();
         openInspectorTab("examples");
         chooseExampleIndex(1);
@@ -5483,8 +5483,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void rejectedTriggerSelectionKeepsTheApplicationSelected() {
-        openProject(choiceProject());
         final var editorRequests = Pattern.compile(".*/api/editor\\?.*");
         page.route(editorRequests, route -> {
             final var headers = new HashMap<>(route.request().headers());
@@ -5511,8 +5511,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void supersededTriggerSelectionPreservesTheNewerCanvasSelection() {
-        openProject(choiceProject());
         page.evaluate("() => void state.world.fit()");
         awaitScene();
         page.evaluate("""
@@ -5682,8 +5682,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void searchingGroupsFromTheSecondPageResetsPaginationToTheFirstMatchPage() {
-        openProject(fourStepProject());
         assertThat(page.evaluate("""
                 async () => {
                   const groups = Array.from({length:130}, (_, index) => {
@@ -5730,8 +5730,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void fittingDuringAPendingSceneRefreshDoesNotRevealAnOlderEdit() {
-        openProject(fourStepProject());
         selectWorldNode("one");
         page.evaluate("""
                 () => {
@@ -5764,8 +5764,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void selectingAnotherNodeCancelsADelayedZoomWithoutMovingTheCamera() {
-        openProject(fourStepProject());
         selectWorldNode("one");
         page.evaluate("() => void state.world.fit()");
         awaitScene();
@@ -5802,8 +5802,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
 
     @ParameterizedTest
     @ValueSource(strings = {"command", "matched"})
+    @Tag(CHOICE_PROJECT)
     void nodeMetricsStayBehindADisclosureWithoutHidingTheirSetting(final String id) {
-        openProject(choiceProject());
         selectWorldNode(id);
 
         assertThat(page.locator("#node-metrics").isVisible()).isTrue();
@@ -5815,8 +5815,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void unchangedStepMetricsKeepTheirVisibleValues() {
-        openProject(choiceProject());
         selectWorldNode("matched");
         openInspectorSection("Runtime metrics");
         final var metric=page.locator("#metrics-panel dd").first();
@@ -5829,8 +5829,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void unchangedApplicationPollsDoNotRedrawTheWorldOrReplaceTheExamplePreview() {
-        openProject(choiceProject());
         chooseVisibleExample("command:0");
         selectWorldNode("matched");
         awaitScene();
@@ -5895,8 +5895,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void observationFooterReportsFailureAndDisappearsAfterRecovery() {
-        openProject(choiceProject());
         page.waitForFunction("() => document.querySelector('[data-node-id=otherwise]')?.dataset.activity === 'active'");
         assertThat(page.locator("#status-observations").isHidden()).isTrue();
         final String endpoint = "**/api/scene/observations?*";
@@ -5913,8 +5913,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void stoppedApplicationClearsTheLiveSceneInsteadOfRetainingConnectedMetrics() {
-        openProject(choiceProject());
         selectWorldNode("otherwise");
         page.waitForFunction("() => document.querySelector('[data-node-id=otherwise]')?.dataset.activity === 'active'");
         final ProcessHandle child = ProcessHandle.of(Long.parseLong(applicationPid())).orElseThrow();
@@ -5929,8 +5929,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void unloadedGroupUsesItsPortableIconAndApplicationOwnedExampleCoverage() throws Exception {
-        openProject(fourStepProject());
         assertThat(page.evaluate("""
                 async () => {
                   const icon = (await (await fetch('/api/icons')).json()).icons[0];
@@ -5982,8 +5982,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void delayedGroupSearchCannotRestoreAnOlderRevisionDuringANewerWrite() {
-        openProject(fourStepProject());
         selectWorldNode("four");
         openInspectorTab("groups");
         page.locator("#group-library > summary").click();
@@ -6085,8 +6085,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void invalidLiteralDraftSurvivesNavigationAndAnotherNodesSave() {
-        openProject(fourStepProject());
         final Object expected = page.evaluate("""
                 async () => {
                   const project = (await (await fetch('/api/project')).json()).project;
