@@ -2571,6 +2571,8 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
     void enteredAutomaticGroupStartsAtItsFirstStepWithLocalHalfScale() throws IOException {
         openProject(deepBranchProject(128));
         final String parentZoom = page.locator("#zoom-level").textContent();
+        final var map = page.locator("#world-map");
+        final String parentTitle = map.locator(".map-title").textContent();
         page.locator("[data-group-region-label]").first().click();
         page.waitForFunction("() => new URLSearchParams(state.world.query).has('inside')");
         page.waitForFunction("() => document.querySelector('#graph').dataset.cameraMoving !== 'true'");
@@ -2596,7 +2598,9 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
         page.locator("#leave-group").click();
         page.waitForFunction("() => !new URLSearchParams(state.world.query).has('inside')");
         assertThat(page.locator("#zoom-level").textContent()).isEqualTo(parentZoom);
-        assertThat(page.locator("#world-map").isVisible()).isTrue();
+        // The overview loads in a separate request after the parent scene.
+        map.waitFor();
+        assertThat(map.locator(".map-title").textContent()).isEqualTo(parentTitle);
         assertThat(pageErrors).isEmpty();
     }
 
