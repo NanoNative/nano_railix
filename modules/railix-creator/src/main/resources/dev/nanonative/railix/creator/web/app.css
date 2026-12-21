@@ -1515,6 +1515,10 @@ textarea[rows="1"] { min-height: var(--control-height); }
 .pipeline-stage .candidate-condition { margin-top: 6px; padding-top: 0; }
 .pipeline-stage .input-result { border: 0; padding-bottom: 0; }
 .pipeline-stage .nested-step { padding: 6px 8px; }
+.process-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.process-choice select { flex: 1 1 170px; min-width: 0; max-width: 100%; }
+.process-choice span { color: var(--hud-accent); font-size: 12px; }
+.name-process { margin-bottom: 8px; }
 .pipeline-stage + .pipeline-stage { padding-top: 16px; border-top: 1px solid var(--hud-border); }
 .candidate.single-candidate { position: relative; padding: 0; border: 0; }
 .single-candidate > .candidate-heading { margin: 0; }

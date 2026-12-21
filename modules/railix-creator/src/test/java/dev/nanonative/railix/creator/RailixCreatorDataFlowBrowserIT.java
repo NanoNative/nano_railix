@@ -25,6 +25,144 @@ import java.util.Map;
 import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
 
 final class RailixCreatorDataFlowBrowserIT extends RailixCreatorBrowserSupport {
+    @Test
+    @Tag("responsive")
+    @Timeout(120)
+    void reuseOneProcessWithIndependentFieldsInCreatorAndTheBuiltApplication() throws Exception {
+        addTrigger();
+        openInspectorTab("examples");
+        replaceExamplePayloads("[\"  de-17 \",\" at-42  \"]", "[\"  xY \",\" zu \"]", "[\" one \"]");
+        chooseExampleIndex(0);
+        waitForText("#build-state", "Running");
+        addManipulationAfterSelected();
+        choosePath("field", "result");
+        page.locator("#value-0-option").selectOption("literal");
+        waitForText("#build-state", "Running");
+        page.locator("#value-0-literal-value").fill("{\"billing\":{\"code\":\"\"},\"shipping\":{\"code\":\"\"}}");
+        page.locator("#value-0-literal-value").press("Tab");
+        waitForText("#build-state", "Running");
+
+        addManipulationAfterSelected();
+        final String billing = page.locator("#inspector").getAttribute("data-selection");
+        choosePath("field", "result", "billing", "code");
+        waitForText("#build-state", "Running");
+        page.locator("#value-0-option").selectOption("field");
+        choosePath("value-0-source", "payload", "arguments", "[0]");
+        waitForText("#build-state", "Running");
+        for (final String action : List.of("trim", "uppercase")) {
+            fillStepSearch("#steps-search", action);
+            page.locator("#steps-options [data-add-nested='text." + action + "']").click();
+            waitForText("#build-state", "Running");
+        }
+        page.locator("[data-name-process]").click();
+        assertThat(page.locator("#presentation-name")).isFocused();
+        presentationName().fill("Normalize code");
+        presentationName().press("Tab");
+        assertThat(page.locator("#inspector-identity h2")).hasText("Normalize code");
+        addManipulationAfterSelected();
+        final String shipping = page.locator("#inspector").getAttribute("data-selection");
+        choosePath("field", "result", "shipping", "code");
+        waitForText("#build-state", "Running");
+        page.locator("#value-0-option").selectOption("field");
+        choosePath("value-0-source", "payload", "arguments", "[0]");
+        waitForText("#build-state", "Running");
+        final var process = page.locator("select[aria-label='Process']");
+        assertThat(process.locator("option")).containsText(new String[]{"Normalize code"});
+        process.selectOption(new com.microsoft.playwright.options.SelectOption().setLabel("Normalize code"));
+        assertThat(page.locator(".nested-step")).hasCount(2);
+        waitForText("#build-state", "Running");
+        choosePath("value-0-source", "payload", "arguments", "[1]");
+        waitForText("#build-state", "Running");
+        page.reload();
+        waitForText("#build-state", "Running");
+        final String both = "{\"billing\":{\"code\":\"DE-17\"},\"shipping\":{\"code\":\"AT-42\"}}";
+        org.assertj.core.api.Assertions.assertThat(RailixJson.write(runResult(0))).isEqualTo(both);
+        selectWorldNode(shipping);
+        openInspectorTab("inspect");
+        assertThat(process.locator("option:checked")).hasText("Normalize code");
+        assertThat(page.locator(".process-choice")).containsText("Shared by 2 Steps");
+        page.locator(".nested-step").last().scrollIntoViewIfNeeded();
+        page.screenshot(new Page.ScreenshotOptions().setPath(Files.createDirectories(Path.of("target", "screenshots"))
+                .resolve("shared-process-" + page.viewportSize().width + ".png")));
+        page.locator("[data-remove-nested='1']").click();
+        waitForText("#build-state", "Running");
+        openInspectorTab("overview");
+        page.locator("[aria-label='Steps sharing this process']").selectOption(billing);
+        assertThat(page.locator("#inspector")).hasAttribute("data-selection", billing);
+        openInspectorTab("inspect");
+        assertThat(page.locator(".nested-step")).hasCount(1);
+        org.assertj.core.api.Assertions.assertThat(RailixJson.write(runResult(0)))
+                .isEqualTo("{\"billing\":{\"code\":\"de-17\"},\"shipping\":{\"code\":\"at-42\"}}");
+        page.locator("#editor-undo").click();
+        waitForText("#build-state", "Running");
+        org.assertj.core.api.Assertions.assertThat(RailixJson.write(runResult(0))).isEqualTo(both);
+        final Path project = directory.resolve("project.json");
+        final var build = ProjectFiles.build(project, directory.resolve("railix-home"), false);
+        final Path jar = ApplicationBuilder.buildProduction(project, build).jar();
+        final var result = CreatorFirstExecutionArtifacts.runJar(jar, "  de-17 ", " at-42  ");
+        org.assertj.core.api.Assertions.assertThat(result.exitCode()).isZero();
+        org.assertj.core.api.Assertions.assertThat(result.output().strip()).isEqualTo(both);
+        org.assertj.core.api.Assertions.assertThat(CreatorFirstExecutionArtifacts.runJar(jar, " xY ", " zu ").output().strip())
+                .isEqualTo("{\"billing\":{\"code\":\"XY\"},\"shipping\":{\"code\":\"ZU\"}}");
+        org.assertj.core.api.Assertions.assertThat(CreatorFirstExecutionArtifacts.runJar(jar, " one ").output().strip())
+                .isEqualTo("{\"billing\":{\"code\":\"ONE\"},\"shipping\":{\"code\":\"\"}}");
+        org.assertj.core.api.Assertions.assertThat(pageErrors).isEmpty();
+    }
+
+    @Test
+    void aProviderProcessKeepsLocalRoutesAndTheWorkingBuildOnAnInvalidEdit() throws Exception {
+        openConversion("""
+                {"use":"text.trim","inputs":{}},{"use":"text.length","inputs":{}},
+                {"use":"number.to-text","inputs":{}},{"use":"text.to-number","inputs":{}}
+                """);
+        selectWorldNode("convert");
+        presentationName().fill("Parse length");
+        presentationName().press("Tab");
+        assertThat(page.locator("#inspector-identity h2")).hasText("Parse length");
+        selectWorldNode("command");
+        clickOverview("#add-next-step");
+        page.locator("#step-search").fill("Parse length");
+        page.locator("[data-reuse-item='convert']").click();
+        page.locator("[data-reuse-boundary='exits']").selectOption("convert.next");
+        page.locator("[data-apply-reuse='copy']").click();
+        openInspectorTab("inspect");
+        page.locator("[data-remove-nested='3']").click();
+        waitForText("#build-state", "Running");
+        assertThat(page.locator("[data-add-outcome='invalid']")).hasCount(0);
+        final var choice = page.locator("[data-process-input='operations']");
+        choice.selectOption("convert");
+        assertThat(page.locator(".process-choice")).containsText("Shared by 2 Steps");
+        assertThat(page.locator(".next-routes span:has(strong:text-is('Invalid')) small")).hasText("End");
+        final String pid = applicationPid();
+        final Path project = directory.resolve("project.json");
+        final String saved = Files.readString(project);
+        page.locator("[data-remove-nested='1']").click();
+        waitForText("#build-state", "Not built");
+        assertThat(page.locator(".nested-step").nth(1).locator("[data-field-error]")).isVisible();
+        org.assertj.core.api.Assertions.assertThat(applicationPid()).isEqualTo(pid);
+        org.assertj.core.api.Assertions.assertThat(Files.readString(project)).isEqualTo(saved);
+        page.locator("[data-remove-nested='1']").click();
+        waitForText("#build-state", "Running");
+        page.locator("[data-remove-nested='1']").click();
+        waitForText("#build-state", "Running");
+        selectWorldNode("convert");
+        openInspectorTab("inspect");
+        assertThat(page.locator(".nested-step")).hasCount(1);
+        assertThat(page.locator("[data-navigate-step='archive']")).isVisible();
+        org.assertj.core.api.Assertions.assertThat(runResult(1)).isEqualTo(RailixValue.string("archived"));
+        selectWorldNode("convert");
+        openInspectorTab("inspect");
+        choice.selectOption(new com.microsoft.playwright.options.SelectOption().setLabel("Make local copy"));
+        assertThat(page.locator(".process-choice span")).hasCount(0);
+        assertThat(page.locator(".nested-step")).hasCount(1);
+        page.locator("#editor-undo").click();
+        assertThat(page.locator(".process-choice")).containsText("Shared by 2 Steps");
+        choice.selectOption(new com.microsoft.playwright.options.SelectOption().setLabel("No processing"));
+        assertThat(page.locator(".nested-step")).hasCount(0);
+        waitForText("#build-state", "Running");
+        org.assertj.core.api.Assertions.assertThat(pageErrors).isEmpty();
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"end", "archive"})
     @Tag("responsive")

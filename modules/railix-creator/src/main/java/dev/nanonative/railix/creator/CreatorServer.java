@@ -2561,7 +2561,7 @@ public final class CreatorServer implements AutoCloseable {
             final boolean functional = !project.equals(change.project());
             final String candidateSource = functional ? ProjectFiles.inputs(RailixJson.write(change.project()), previousSource) : previousSource;
             final CompileResult compiled = functional ? ProjectCompiler.compileApplication(candidateSource, catalog) : null;
-            if (compiled instanceof CompileResult.Rejected rejected) return rejectedEdit(change.project(), rejected.diagnostics());
+            if (compiled instanceof CompileResult.Rejected rejected) return rejectedEdit(change.project(), change.atSelection(rejected.diagnostics()));
             final CreatorDocument.Result metadata = CreatorDocument.parse(RailixJson.write(change.creator()), candidateSource, catalog);
             if (!metadata.diagnostics().isEmpty()) return json(422, diagnostics(metadata.diagnostics(), application()));
             if (preview) return json(200, RailixValue.object(Map.of(

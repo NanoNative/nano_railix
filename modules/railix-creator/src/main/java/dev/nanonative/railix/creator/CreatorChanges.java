@@ -1,5 +1,6 @@
 package dev.nanonative.railix.creator;
 
+import dev.nanonative.railix.core.project.Diagnostic;
 import dev.nanonative.railix.core.step.StepCatalog;
 import dev.nanonative.railix.core.step.StepDefinition;
 import dev.nanonative.railix.core.value.RailixValue;
@@ -19,7 +20,39 @@ import java.util.UUID;
 final class CreatorChanges {
     private CreatorChanges() { }
 
-    record Edit(RailixValue.ObjectValue project, RailixValue.ObjectValue creator, String selection) { }
+    record Edit(RailixValue.ObjectValue project, RailixValue.ObjectValue creator, String selection) {
+        /** The compiler stops at the first invalid pair. Show it where the shared program was edited. */
+        List<Diagnostic> atSelection(final List<Diagnostic> issues) {
+            if (selection.isEmpty() || issues.stream().noneMatch(issue -> issue.code().equals("PROJECT_NESTED_INPUT_INCOMPATIBLE")))
+                return issues;
+            for (final var value : array(creator, "reuse")) {
+                final var family = object(value);
+                final String input = text(family, "input");
+                if (input.isEmpty()) continue;
+                final Set<String> ids = new LinkedHashSet<>();
+                array(family, "uses").forEach(item -> ids.addAll(memberIds(object(item))));
+                if (!ids.contains(selection)) continue;
+                final var nodes = array(project, "nodes");
+                final Map<String, String> paths = new LinkedHashMap<>();
+                for (int i = 0; i < nodes.size(); i++) {
+                    final String id = text(object(nodes.get(i)), "id");
+                    if (ids.contains(id)) paths.put(id, "nodes[" + i + "].inputs." + input + "[");
+                }
+                return issues.stream().map(issue -> {
+                    if (!issue.code().equals("PROJECT_NESTED_INPUT_INCOMPATIBLE")) return issue;
+                    for (final String prefix : paths.values()) {
+                        if (!issue.path().startsWith(prefix)) continue;
+                        final String suffix = issue.path().substring(prefix.length());
+                        // The first input depends on this placement's own source.
+                        if (suffix.matches("[1-9][0-9]*]\\.use"))
+                            return Diagnostic.atPath(issue.code(), issue.message(), paths.get(selection) + suffix);
+                    }
+                    return issue;
+                }).toList();
+            }
+            return issues;
+        }
+    }
     record Delta(RailixValue.ObjectValue changes, Map<String, Map<String, Integer>> positions) { }
 
     static Delta delta(final RailixValue.ObjectValue before, final RailixValue.ObjectValue after) {
@@ -65,7 +98,8 @@ final class CreatorChanges {
                       final RailixValue.ObjectValue command, final StepCatalog catalog) {
         final String kind = text(command, "kind");
         for (final var field : command.values().entrySet()) {
-            if (!Set.of("kind", "project", "creator", "node", "group", "from", "to", "id", "nodes", "start", "end", "name", "entry", "exit").contains(field.getKey()))
+            if (!Set.of("kind", "project", "creator", "node", "group", "from", "to", "id", "nodes", "start", "end", "name", "entry", "exit").contains(field.getKey())
+                    && !(kind.equals("process") && field.getKey().equals("input")))
                 throw new IllegalArgumentException("Unknown editor field: " + field.getKey() + ".");
             if (Set.of("project", "creator").contains(field.getKey())) {
                 if (!(field.getValue() instanceof RailixValue.ObjectValue)) throw new IllegalArgumentException(field.getKey() + " must be an object.");
@@ -162,7 +196,8 @@ final class CreatorChanges {
                 if (kind.equals("reuse")) for (final RailixValue relationship : reuse) {
                     for (final RailixValue value : array(object(relationship), "uses")) {
                         final Set<String> existing = memberIds(object(value));
-                        if (!existing.equals(originals.keySet()) && existing.stream().anyMatch(originals::containsKey))
+                        if ((!existing.equals(originals.keySet()) || object(relationship).values().containsKey("input"))
+                                && existing.stream().anyMatch(originals::containsKey))
                             throw new IllegalArgumentException("This selection contains another linked selection. Copy it, or detach that selection before reusing it as a whole.");
                     }
                 }
@@ -236,9 +271,20 @@ final class CreatorChanges {
                     if (family < 0) reuse.add(relationship); else reuse.set(family, relationship);
                 }
             }
-            case "detach" -> {
+            case "detach", "process" -> {
+                final boolean process = kind.equals("process");
+                if (process) {
+                    ordinary(nodes, node, catalog);
+                    if (!group.isEmpty() || node.equals(from)) throw new IllegalArgumentException("Choose another Step's process.");
+                }
                 for (int index = reuse.size() - 1; index >= 0; index--) {
                     final var relationship = object(reuse.get(index));
+                    if (process && !text(relationship, "input").equals(text(command, "input"))) {
+                        if (array(relationship, "uses").stream().anyMatch(item -> object(object(item), "members")
+                                .values().containsValue(RailixValue.string(node))))
+                            throw new IllegalArgumentException("This Step already shares other settings.");
+                        continue;
+                    }
                     final List<RailixValue> uses = array(relationship, "uses").stream().filter(value -> {
                         final var use = object(value);
                         return group.isEmpty() ? !object(use, "members").values().containsValue(RailixValue.string(node))
@@ -247,6 +293,35 @@ final class CreatorChanges {
                     if (uses.size() < 2) reuse.remove(index);
                     else reuse.set(index, with(relationship, "uses", RailixValue.array(uses)));
                 }
+                if (process) {
+                    final String input = required(command, "input");
+                    if (!command.values().containsKey("from")) throw new IllegalArgumentException("Choose a process.");
+                    if (from.isEmpty()) {
+                        replaceProcess(node, input, RailixValue.array(List.of()), nodes, links, catalog);
+                        break;
+                    }
+                    ordinary(nodes, from, catalog);
+                    final var source = object(nodes.get(from));
+                    if (!text(source, "use").equals(text(object(nodes.get(node)), "use"))
+                            || array(object(source, "inputs"), input).isEmpty())
+                        throw new IllegalArgumentException("Choose a compatible process with at least one Step.");
+                    int index = 0;
+                    while (index < reuse.size() && array(object(reuse.get(index)), "uses").stream()
+                            .noneMatch(item -> object(object(item), "members").values().containsValue(RailixValue.string(from)))) index++;
+                    if (index == reuse.size()) {
+                        final var first = use(from, "", Map.of(from, RailixValue.string(from)));
+                        reuse.add(RailixValue.object(Map.of("id", RailixValue.string(required(command, "id")),
+                                "input", RailixValue.string(input), "uses", RailixValue.array(List.of(first)))));
+                    }
+                    final var relationship = object(reuse.get(index));
+                    if (!input.equals(text(relationship, "input")))
+                        throw new IllegalArgumentException("Choose a Step with independent fields.");
+                    final List<RailixValue> uses = new ArrayList<>(array(relationship, "uses"));
+                    final String role = object(object(uses.getFirst()), "members").values().keySet().iterator().next();
+                    uses.add(use(node, "", Map.of(role, RailixValue.string(node))));
+                    reuse.set(index, with(relationship, "uses", RailixValue.array(uses)));
+                    replaceProcess(node, input, object(source, "inputs").values().get(input), nodes, links, catalog);
+                }
             }
             default -> throw new IllegalArgumentException("Unknown editor action: " + kind + ".");
         }
@@ -254,6 +329,7 @@ final class CreatorChanges {
                 "links", RailixValue.array(new ArrayList<>(links.values())));
         var metadata = with(with(creator, "groups", RailixValue.array(new ArrayList<>(groups.values()))), "steps", RailixValue.object(styles));
         metadata = reuse.isEmpty() ? without(metadata, "reuse") : with(metadata, "reuse", RailixValue.array(reuse));
+        if (kind.equals("process")) return propagate(project, updated, metadata, catalog, command);
         if (kind.equals("delete") || kind.equals("connect")) {
             final Edit structure = propagateStructure(project, updated, metadata);
             return new Edit(structure.project(), prune(structure.creator(), structure.project()), selection);
@@ -265,7 +341,7 @@ final class CreatorChanges {
                           final RailixValue.ObjectValue creator, final StepCatalog catalog,
                           final RailixValue.ObjectValue command) {
         final String selection = text(command, "node");
-        final boolean removed = object(object(command, "project"), "links").values().values().stream()
+        final boolean removed = text(command, "kind").equals("process") || object(object(command, "project"), "links").values().values().stream()
                 .anyMatch(value -> value instanceof RailixValue.NullValue
                         || value instanceof RailixValue.ArrayValue list && list.values().isEmpty());
         if (before.equals(after) || !removed && array(creator, "reuse").isEmpty()) return new Edit(after, creator, selection);
@@ -278,6 +354,24 @@ final class CreatorChanges {
         // Preserve malformed duplicate links for the compiler to diagnose instead of collapsing them.
         if (links.size() != array(after, "links").size()) return new Edit(after, creator, selection);
         final Map<String, RailixValue> oldLinks = keyed(array(before, "links"), "from");
+        for (final var value : array(creator, "reuse")) {
+            final var family = object(value);
+            final String input = text(family, "input");
+            if (input.isEmpty()) continue;
+            final List<String> members = array(family, "uses").stream()
+                    .map(item -> memberIds(object(item)).iterator().next()).toList();
+            final Set<RailixValue> edits = new LinkedHashSet<>();
+            for (final String member : members) {
+                final var current = object(object(nodes.get(member)), "inputs");
+                final var previous = object(object(original.get(member)), "inputs");
+                if (!java.util.Objects.equals(previous.values().get(input), current.values().get(input)))
+                    edits.add(current.values().getOrDefault(input, RailixValue.array(List.of())));
+            }
+            if (edits.isEmpty()) continue;
+            if (edits.size() > 1) throw new IllegalArgumentException("Apply one change to the shared process.");
+            final var program = edits.iterator().next();
+            for (final String member : members) replaceProcess(member, input, program, nodes, links, catalog);
+        }
         final Map<String, List<RailixValue>> oldOutgoing = outgoingIndex(oldLinks), newOutgoing = outgoingIndex(links);
         nodes.forEach((id, value) -> {
             if (original.containsKey(id) && !original.get(id).equals(value)) desired.put(id, without(object(value), "id"));
@@ -368,6 +462,47 @@ final class CreatorChanges {
         return new Edit(project, prune(with(creator, "steps", RailixValue.object(styles)), project), selection);
     }
 
+    static Optional<StepDefinition.StepsInput> processInput(final StepDefinition step, final String input) {
+        for (final var field : step.inputs()) {
+            if (field.name().equals(input) && field.input() instanceof StepDefinition.StepsInput steps)
+                return Optional.of(steps);
+        }
+        return Optional.empty();
+    }
+
+    /** Replace one program. Each placement keeps its own bindings and outgoing destinations. */
+    static void replaceProcess(final String member, final String input, final RailixValue program,
+                               final Map<String, RailixValue> nodes, final Map<String, RailixValue> links,
+                               final StepCatalog catalog) {
+        final var node = object(nodes.get(member));
+        final var definition = catalog.find(text(node, "use")).orElseThrow(() -> new IllegalArgumentException("Unknown Step."));
+        final var declaration = processInput(definition, input)
+                .orElseThrow(() -> new IllegalArgumentException("Choose a process input."));
+        final var inputs = object(node, "inputs");
+        if (program.equals(inputs.values().get(input))) return;
+        final var updated = with(inputs, input, program);
+        nodes.put(member, with(node, "inputs", updated));
+        if (!declaration.propagatesOutcomes()) return;
+        final Set<String> outputs = new LinkedHashSet<>();
+        for (final var field : definition.inputs()) {
+            if (field.input() instanceof StepDefinition.StepsInput steps && steps.propagatesOutcomes())
+                outputs.addAll(processOutputs(updated, field.name(), catalog));
+        }
+        for (final String name : processOutputs(inputs, input, catalog))
+            if (!outputs.contains(name) && nestedOutput(definition, node, name)) links.remove(member + "." + name);
+        for (final String name : outputs) {
+            final String port = member + "." + name;
+            links.putIfAbsent(port, link(port, "end"));
+        }
+    }
+
+    static Set<String> processOutputs(final RailixValue.ObjectValue inputs, final String input, final StepCatalog catalog) {
+        final Set<String> outputs = new LinkedHashSet<>();
+        for (final var item : array(inputs, input)) catalog.find(text(object(item), "use")).ifPresent(step ->
+                step.outcomes().stream().filter(name -> !name.equals(step.primaryOutcome())).forEach(outputs::add));
+        return outputs;
+    }
+
     // The compiler combines fixed outputs, authored cases and the remaining nested outputs.
     static boolean nestedOutput(final StepDefinition step, final RailixValue.ObjectValue node, final String name) {
         if (step.outcomes().contains(name)) return false;
@@ -424,6 +559,10 @@ final class CreatorChanges {
         final List<RailixValue> families = new ArrayList<>();
         for (final RailixValue value : array(metadata, "reuse")) {
             final var family = object(value);
+            if (family.values().containsKey("input")) {
+                families.add(value);
+                continue;
+            }
             final List<RailixValue> uses = new ArrayList<>(array(family, "uses"));
             RailixValue.ObjectValue source = null;
             Map<String, RailixValue> members = Map.of();
@@ -544,6 +683,7 @@ final class CreatorChanges {
     private static Map<String, Set<String>> counterparts(final RailixValue.ObjectValue creator) {
         final Map<String, Set<String>> result = new LinkedHashMap<>();
         for (final RailixValue value : array(creator, "reuse")) {
+            if (object(value).values().containsKey("input")) continue;
             final List<RailixValue> uses = array(object(value), "uses");
             final var first = object(object(uses.getFirst()), "members");
             for (final var member : first.values().entrySet()) for (int index = 1; index < uses.size(); index++) {
