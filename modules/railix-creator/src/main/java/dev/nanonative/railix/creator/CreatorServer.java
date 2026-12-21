@@ -13,6 +13,10 @@ import dev.nanonative.railix.core.util.Sha256;
 import dev.nanonative.railix.core.value.RailixData;
 import dev.nanonative.railix.core.value.RailixJson;
 import dev.nanonative.railix.core.value.RailixValue;
+import dev.nanonative.railix.creator.tools.ApplicationBuilder;
+import dev.nanonative.railix.creator.tools.CustomSteps;
+import dev.nanonative.railix.creator.tools.ExampleAssertions;
+import dev.nanonative.railix.creator.tools.ProjectSources;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -233,7 +237,7 @@ public final class CreatorServer implements AutoCloseable {
             if (!preserved.isEmpty()) throw new IOException("External project changes were preserved: " + String.join(", ", preserved) + ". Reopen after checking these files.");
         }
         final String customFingerprint = CustomSteps.fingerprint(CustomSteps.read(absoluteProject));
-        final StepCatalog catalog = ProjectFiles.catalog(absoluteProject, railixHome);
+        final StepCatalog catalog = ProjectSources.catalog(absoluteProject, railixHome);
         final IconLibrary icons = new IconLibrary(railixHome);
         final Path themeDirectory = Files.createDirectories(railixHome).toRealPath().resolve("themes");
         final Path soundDirectory = themeDirectory.resolveSibling("sounds");
@@ -244,8 +248,8 @@ public final class CreatorServer implements AutoCloseable {
         final boolean projectExists = Files.exists(absoluteProject);
         if (!projectExists && Files.exists(absoluteProject.resolveSibling("railix.examples.json")))
             throw new IOException("An Example file already exists here. Restore or open its project before creating another one.");
-        final var documents = projectExists ? ProjectFiles.read(absoluteProject)
-                : new ProjectFiles.Read(defaultProject(absoluteProject, catalog), List.of());
+        final var documents = projectExists ? ProjectSources.read(absoluteProject)
+                : new ProjectSources.Read(defaultProject(absoluteProject, catalog), List.of());
         if (!documents.diagnostics().isEmpty()) {
             final var diagnostic = documents.diagnostics().getFirst();
             throw new IOException(diagnostic.code() + " " + diagnostic.path() + " " + diagnostic.message());
@@ -260,7 +264,7 @@ public final class CreatorServer implements AutoCloseable {
             );
         }
         final CompileResult.Compiled compiled = (CompileResult.Compiled) result;
-        if (!requiredProjectRevision.isEmpty() && !requiredProjectRevision.equals(ProjectFiles.identity(compiled)))
+        if (!requiredProjectRevision.isEmpty() && !requiredProjectRevision.equals(ProjectSources.identity(compiled)))
             throw new IOException("PROJECT_SOURCE_MISMATCH: Project files changed before Creator opened this application.");
         final String canonical = compiled.source();
         final Path creatorFile = absoluteProject.resolveSibling("railix.creator.json");
@@ -268,7 +272,7 @@ public final class CreatorServer implements AutoCloseable {
         final String defaultCreator = projectExists ? CreatorDocument.EMPTY
                 : "{\"created_at\":" + System.currentTimeMillis() + "," + CreatorDocument.EMPTY.substring(1);
         final String requestedCreator = creatorExists
-                ? ProjectFiles.readText(creatorFile)
+                ? ProjectSources.readText(creatorFile)
                 : defaultCreator;
         final CreatorDocument.Result requestedCreatorResult = CreatorDocument.parse(
                 requestedCreator,
@@ -2170,8 +2174,8 @@ public final class CreatorServer implements AutoCloseable {
                 if (!open.get()) return unavailable("closed");
                 if (deploymentPending || visibleEdit != null || !revision(request, "revision", sourceRevision)
                         || !revision(request, "creator_revision", creatorRevision)
-                        || Files.exists(ProjectFiles.journal(projectFile))) return supersededLocked();
-                if (!ProjectFiles.read(projectFile).source().equals(source))
+                        || Files.exists(ProjectSources.journal(projectFile))) return supersededLocked();
+                if (!ProjectSources.read(projectFile).source().equals(source))
                     return json(409, RailixValue.object(Map.of("message", RailixValue.string("Project files changed outside Creator. Reload before starting."))));
                 if (application.running()) return json(200, projectPayloadLocked(false));
                 previous = application;
@@ -2460,7 +2464,7 @@ public final class CreatorServer implements AutoCloseable {
             return json(422, diagnostics(rejected.diagnostics(), application()));
         }
         synchronized (buildLock) {
-            if (Files.exists(ProjectFiles.journal(projectFile))) return unavailable("editor-recovery-restart-required");
+            if (Files.exists(ProjectSources.journal(projectFile))) return unavailable("editor-recovery-restart-required");
             if (catalog != compilationCatalog) return customStepConflict("Step definitions changed. Reload before saving the project.");
             return accept((CompileResult.Compiled) result, revision, true);
         }
@@ -2485,7 +2489,7 @@ public final class CreatorServer implements AutoCloseable {
             return json(422, RailixValue.object(Map.of("message", RailixValue.string(failure.getMessage()))));
         }
         synchronized (buildLock) {
-            if (Files.exists(ProjectFiles.journal(projectFile))) return unavailable("editor-recovery-restart-required");
+            if (Files.exists(ProjectSources.journal(projectFile))) return unavailable("editor-recovery-restart-required");
             final String previousSource;
             final RailixValue.ObjectValue previousCreator;
             final String previousMetadata;
@@ -2509,7 +2513,7 @@ public final class CreatorServer implements AutoCloseable {
                 previousSource = source;
                 previousCreator = creatorValue;
                 previousMetadata = Files.readString(creatorFile);
-                final var documents = ProjectFiles.read(projectFile);
+                final var documents = ProjectSources.read(projectFile);
                 if (documents.examples().isEmpty() || !documents.source().equals(previousSource)
                         || creatorDiagnostics.isEmpty() && !previousMetadata.equals(RailixJson.write(previousCreator)))
                     return json(409, RailixValue.object(Map.of("message", RailixValue.string("Project files changed outside Creator. Restart to load them before editing."))));
@@ -2568,12 +2572,12 @@ public final class CreatorServer implements AutoCloseable {
                     "selection", RailixValue.string(change.selection()),
                     "project_changes", CreatorChanges.diff(project, change.project()),
                     "creator_changes", CreatorChanges.diff(previousCreator, metadata.value()))));
-            final Path journal = ProjectFiles.journal(projectFile);
-            if (!previousExamples.equals(ProjectFiles.readText(projectFile.resolveSibling("railix.examples.json"))))
+            final Path journal = ProjectSources.journal(projectFile);
+            if (!previousExamples.equals(ProjectSources.readText(projectFile.resolveSibling("railix.examples.json"))))
                 return json(409, RailixValue.object(Map.of("message", RailixValue.string("Examples changed outside Creator. Reload before editing."))));
             final Map<String, String> planned = new LinkedHashMap<>(Map.of("project", candidateSource, "creator", metadata.source()));
             if (historical != null) planned.put("examples", ProjectFiles.restoreExpectations(
-                    ProjectFiles.split(candidateSource, previousExamples).examples(),
+                    ProjectSources.split(candidateSource, previousExamples).examples(),
                     undo ? historical.expectationsBack() : historical.expectationsForward()));
             ProjectFiles.begin(projectFile, planned);
             synchronized (applicationLock) {
@@ -2595,7 +2599,7 @@ public final class CreatorServer implements AutoCloseable {
                 if (response.status() == 200 && historical != null) {
                     final Path examples = projectFile.resolveSibling("railix.examples.json");
                     try {
-                        final String previous = ProjectFiles.readText(examples);
+                        final String previous = ProjectSources.readText(examples);
                         final String restored = ProjectFiles.restoreExpectations(previous,
                                 undo ? historical.expectationsBack() : historical.expectationsForward());
                         if (!previous.equals(restored)) persist(examples, restored);
@@ -2631,7 +2635,7 @@ public final class CreatorServer implements AutoCloseable {
                     if (undo || redo) moveHistory(historical, undo);
                     else if (functional || !previousCreator.equals(creatorValue)) {
                         final var acceptedProject = (RailixValue.ObjectValue) ((RailixJson.Parsed) RailixJson.parse(source)).value();
-                        final var nextExpectations = ProjectFiles.expectations(ProjectFiles.readText(projectFile.resolveSibling("railix.examples.json")));
+                        final var nextExpectations = ProjectFiles.expectations(ProjectSources.readText(projectFile.resolveSibling("railix.examples.json")));
                         recordHistory(new FlowHistory(CreatorChanges.delta(project, acceptedProject),
                                 CreatorChanges.delta(acceptedProject, project), CreatorChanges.delta(previousCreator, creatorValue),
                                 CreatorChanges.delta(creatorValue, previousCreator), CreatorChanges.diff(previousExpectations, nextExpectations),
@@ -2718,7 +2722,7 @@ public final class CreatorServer implements AutoCloseable {
             )), application()));
         }
         synchronized (buildLock) {
-            return Files.exists(ProjectFiles.journal(projectFile)) ? unavailable("editor-recovery-restart-required") : saveCreator(metadata, true);
+            return Files.exists(ProjectSources.journal(projectFile)) ? unavailable("editor-recovery-restart-required") : saveCreator(metadata, true);
         }
     }
 
@@ -2728,7 +2732,7 @@ public final class CreatorServer implements AutoCloseable {
             return bodyResponse(body);
         }
         synchronized (buildLock) {
-            return Files.exists(ProjectFiles.journal(projectFile)) ? unavailable("editor-recovery-restart-required") : edit(body.value(), project);
+            return Files.exists(ProjectSources.journal(projectFile)) ? unavailable("editor-recovery-restart-required") : edit(body.value(), project);
         }
     }
 
@@ -2830,7 +2834,7 @@ public final class CreatorServer implements AutoCloseable {
             if (!result.diagnostics().isEmpty()) {
                 return json(422, diagnostics(result.diagnostics(), applicationSnapshotLocked()));
             }
-            if (Files.exists(ProjectFiles.journal(projectFile)) && !ProjectFiles.matchesPlan(projectFile, "creator", ProjectFiles.readPlan(projectFile)))
+            if (Files.exists(ProjectSources.journal(projectFile)) && !ProjectFiles.matchesPlan(projectFile, "creator", ProjectFiles.readPlan(projectFile)))
                 return json(409, RailixValue.object(Map.of("status", RailixValue.string("edit-conflict"),
                         "message", RailixValue.string("Creator metadata changed outside Creator and was preserved."))));
             try {
@@ -2871,8 +2875,8 @@ public final class CreatorServer implements AutoCloseable {
                     if (!cleanupPhase.isEmpty()) {
                         return cleanupPendingLocked();
                     }
-                    final ProjectFiles.Read files;
-                    try { files = ProjectFiles.read(projectFile); }
+                    final ProjectSources.Read files;
+                    try { files = ProjectSources.read(projectFile); }
                     catch (final IOException unreadable) {
                         return json(409, RailixValue.object(Map.of("status", RailixValue.string("edit-conflict"),
                                 "message", RailixValue.string("Project files cannot be read. Restore them before editing."))));
@@ -2880,7 +2884,7 @@ public final class CreatorServer implements AutoCloseable {
                     if (files.examples().isEmpty() || !files.source().equals(source))
                         return json(409, RailixValue.object(Map.of("status", RailixValue.string("edit-conflict"),
                                 "message", RailixValue.string("Project files changed outside Creator. Restart before editing."))));
-                    if (!Files.exists(ProjectFiles.journal(projectFile))) {
+                    if (!Files.exists(ProjectSources.journal(projectFile))) {
                         ProjectFiles.begin(projectFile, Map.of("project", compiled.source()));
                         ownsJournal = true;
                     }
@@ -2909,7 +2913,7 @@ public final class CreatorServer implements AutoCloseable {
                 Response response = reused ? json(200, projectPayload(fullDocument))
                         : buildAndAccept(compiled, revision, generation, fullDocument);
                 if (ownsJournal) {
-                    if (response.status() == 200) Files.delete(ProjectFiles.journal(projectFile));
+                    if (response.status() == 200) Files.delete(ProjectSources.journal(projectFile));
                     else {
                         final var preserved = ProjectFiles.recover(projectFile, Map.of("project", compiled.source()));
                         if (!preserved.isEmpty()) {
@@ -2923,7 +2927,7 @@ public final class CreatorServer implements AutoCloseable {
                 }
                 return response;
             } finally {
-                if (ownsJournal && Files.exists(ProjectFiles.journal(projectFile)))
+                if (ownsJournal && Files.exists(ProjectSources.journal(projectFile)))
                     ProjectFiles.recover(projectFile, Map.of("project", compiled.source()));
                 if (pending) {
                     synchronized (applicationLock) {
@@ -3009,7 +3013,7 @@ public final class CreatorServer implements AutoCloseable {
                     superseded = !open.get() || revision != projectRevision;
                     if (!superseded) {
                         try {
-                            if (!ProjectFiles.read(projectFile).source().equals(previousSource))
+                            if (!ProjectSources.read(projectFile).source().equals(previousSource))
                                 throw new IOException("Project files changed outside Creator during replacement.");
                             ProjectFiles.writeProject(projectFile, compiled.source());
                             persisted = true;
@@ -3232,7 +3236,7 @@ public final class CreatorServer implements AutoCloseable {
             request = object;
         }
         synchronized (buildLock) {
-            if (Files.exists(ProjectFiles.journal(projectFile))) return unavailable("editor-recovery-restart-required");
+            if (Files.exists(ProjectSources.journal(projectFile))) return unavailable("editor-recovery-restart-required");
             final String project;
             final RailixValue.ObjectValue metadata;
             final long revision;
@@ -3240,7 +3244,7 @@ public final class CreatorServer implements AutoCloseable {
                 if (!open.get() || deploymentPending || visibleEdit != null) return unavailable("application");
                 project = source; metadata = creatorValue; revision = sourceRevision;
             }
-            final var documents = ProjectFiles.read(projectFile);
+            final var documents = ProjectSources.read(projectFile);
             if (documents.examples().isEmpty() || !documents.source().equals(project))
                 return json(409, RailixValue.object(Map.of("status", RailixValue.string("edit-conflict"))));
             final Path file = projectFile.resolveSibling("railix.examples.json");
@@ -3287,7 +3291,7 @@ public final class CreatorServer implements AutoCloseable {
             final var updated = CreatorChanges.with(root, "examples", RailixValue.array(changed));
             final String next = save && !root.equals(updated) ? RailixJson.write(updated) : previous;
             if (save && !previous.equals(next)) {
-                if (!previous.equals(ProjectFiles.readText(file)))
+                if (!previous.equals(ProjectSources.readText(file)))
                     return json(409, RailixValue.object(Map.of("status", RailixValue.string("assertion-revision-conflict"))));
                 persist(file, next);
                 synchronized (applicationLock) {
@@ -3687,14 +3691,14 @@ public final class CreatorServer implements AutoCloseable {
             return customStepInputRejected("The request must be UTF-8.");
         }
         synchronized (buildLock) {
-            if (Files.exists(ProjectFiles.journal(projectFile))) return unavailable("editor-recovery-restart-required");
+            if (Files.exists(ProjectSources.journal(projectFile))) return unavailable("editor-recovery-restart-required");
             synchronized (applicationLock) {
                 if (!open.get()) return unavailable("closed");
                 if (visibleEdit != null || deploymentPending) return unavailable("edit-in-progress");
                 if (!revision(request, "catalog_revision", catalogRevision)) return customStepConflict("Step definitions changed. Refresh the list before deleting.");
                 final String document = CustomSteps.read(projectFile);
                 if (!CustomSteps.fingerprint(document).equals(customDocumentFingerprint)) return customSourceConflict();
-                if (!ProjectFiles.read(projectFile).source().equals(source)) return customStepConflict("Project files changed outside Creator. Restart before deleting a Step.");
+                if (!ProjectSources.read(projectFile).source().equals(source)) return customStepConflict("Project files changed outside Creator. Restart before deleting a Step.");
                 final String id = CreatorChanges.text(request, "id");
                 final var saved = CustomSteps.saved(document).stream().filter(step -> step.id().equals(id)).findFirst();
                 if (saved.isEmpty()) return json(404, RailixValue.object(Map.of("message", RailixValue.string("This project has no such custom Step."))));
@@ -3739,7 +3743,7 @@ public final class CreatorServer implements AutoCloseable {
             if (!open.get()) return unavailable("closed");
             if (visibleEdit != null || deploymentPending) return unavailable("edit-in-progress");
             if (!document.equals(CustomSteps.read(projectFile))) return customSourceConflict();
-            if (!ProjectFiles.read(projectFile).source().equals(source))
+            if (!ProjectSources.read(projectFile).source().equals(source))
                 return customStepConflict("Project files changed outside Creator. Restart before changing history.");
             if (preview) return json(200, RailixValue.object(Map.of(
                     "selection", RailixValue.string("app"), "project_changes", RailixValue.object(Map.of()),
@@ -3810,7 +3814,7 @@ public final class CreatorServer implements AutoCloseable {
 
     private Response compileAndPublishCustomStep(final CustomStepDraft draft) throws IOException {
         synchronized (buildLock) {
-            if (Files.exists(ProjectFiles.journal(projectFile))) return unavailable("editor-recovery-restart-required");
+            if (Files.exists(ProjectSources.journal(projectFile))) return unavailable("editor-recovery-restart-required");
             synchronized (applicationLock) {
                 if (!open.get()) return unavailable("closed");
                 if (visibleEdit != null || deploymentPending) return unavailable("edit-in-progress");

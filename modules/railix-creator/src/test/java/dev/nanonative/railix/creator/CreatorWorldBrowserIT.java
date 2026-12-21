@@ -10,6 +10,8 @@ import com.microsoft.playwright.Route;
 import com.microsoft.playwright.options.BoundingBox;
 import dev.nanonative.railix.core.value.RailixJson;
 import dev.nanonative.railix.core.value.RailixValue;
+import dev.nanonative.railix.creator.tools.ApplicationBuilder;
+import dev.nanonative.railix.creator.tools.ProjectSources;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -171,7 +173,7 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
         GeneratedApplicationFixture.installedCatalog(directory, List.of(StepMetricsApplicationE2eTest.definition()),
                 thirdparty.conformance.MetricStep.class);
         copyTree(directory.resolve("railix-home/artifacts"), home.resolve("artifacts"));
-        final Path jar=Files.copy(ApplicationBuilder.buildProduction(project,ProjectFiles.build(project,home,true)).jar(),directory.resolve("running.jar"));
+        final Path jar=Files.copy(ApplicationBuilder.buildProduction(project,ProjectSources.build(project,home,true)).jar(),directory.resolve("running.jar"));
         Files.writeString(project,source.replace("\"port\":"+port,"\"port\":0"));
         final Process app=LiveApplicationE2eTest.start(jar,userHome,directory.resolve("app.log"));
         try(var client=java.net.http.HttpClient.newHttpClient()) {
@@ -245,7 +247,7 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
                 ],"links":[{"from":"app.start","to":"api"},{"from":"api.next","to":"end"}]}
                 """);
         Files.deleteIfExists(directory.resolve("railix.examples.json"));
-        final Path jar=Files.copy(ApplicationBuilder.buildProduction(project,ProjectFiles.build(project,home,true)).jar(),directory.resolve("running.jar"));
+        final Path jar=Files.copy(ApplicationBuilder.buildProduction(project,ProjectSources.build(project,home,true)).jar(),directory.resolve("running.jar"));
         final Process first=LiveApplicationE2eTest.start(jar,userHome,directory.resolve("first.log"));
         final Process second=LiveApplicationE2eTest.start(jar,userHome,directory.resolve("second.log"));
         try {
@@ -299,7 +301,7 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
         final Path path=directory.resolve("project.json"), userHome=directory.resolve("observed-home"), home=userHome.resolve(".railix");
         Files.writeString(path,project.toString());Files.deleteIfExists(directory.resolve("railix.examples.json"));
         Files.writeString(directory.resolve("railix.creator.json"),fixture.creator());
-        final var source=ProjectFiles.build(path,home,include);
+        final var source=ProjectSources.build(path,home,include);
         final Path artifact=Files.copy(ApplicationBuilder.buildProduction(path,source).jar(),directory.resolve("running.jar"));
         final Process app=LiveApplicationE2eTest.start(artifact,userHome,directory.resolve("live.log"));
         try {
@@ -368,12 +370,12 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
         creator.close();
         final StressScene fixture = evidenceStressScene();
         final Path original = directory.resolve("project.json");
-        final var documents = ProjectFiles.split(ProjectFiles.identify(fixture.project(), true), ProjectFiles.EMPTY_EXAMPLES);
+        final var documents = ProjectSources.split(ProjectSources.identify(fixture.project(), true), ProjectSources.EMPTY_EXAMPLES);
         Files.writeString(original, documents.project());
         Files.writeString(directory.resolve("railix.examples.json"), documents.examples());
         Files.writeString(directory.resolve("railix.creator.json"), fixture.creator());
         final Path home = directory.resolve("railix-home");
-        final var artifact = ApplicationBuilder.buildProduction(original, ProjectFiles.build(original, home, include));
+        final var artifact = ApplicationBuilder.buildProduction(original, ProjectSources.build(original, home, include));
         final var source = ProjectFiles.fromApplication(artifact.jar(), include
                 ? directory.resolve("restored/project.json") : original, home);
         creator = CreatorServer.start(0, source.project(), home, source.revision());

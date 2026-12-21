@@ -212,7 +212,7 @@ final class CreatorExampleDocumentsE2eTest extends CreatorServerE2eSupport {
                  final var input = jar.getInputStream(jar.getEntry("META-INF/railix/examples.json"))) {
                 assertThat(new String(input.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8))
                         .doesNotContain("expectations", "doesNotExist");
-                assertThat(jar.getEntry("dev/nanonative/railix/creator/ExampleAssertions.class")).isNull();
+                assertThat(jar.getEntry("dev/nanonative/railix/creator/tools/ExampleAssertions.class")).isNull();
             }
         }
     }

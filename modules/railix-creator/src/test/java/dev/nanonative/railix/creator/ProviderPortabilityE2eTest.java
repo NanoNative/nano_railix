@@ -8,6 +8,8 @@ import dev.nanonative.railix.core.value.RailixValue;
 import dev.nanonative.railix.core.value.ValueShape;
 import dev.nanonative.railix.core.project.ProjectCompiler;
 import dev.nanonative.railix.core.project.CompileResult;
+import dev.nanonative.railix.creator.tools.ApplicationBuilder;
+import dev.nanonative.railix.creator.tools.ProjectSources;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -35,7 +37,7 @@ final class ProviderPortabilityE2eTest {
     void runtimePackagingExcludesAuthoringClassesAndUnusedDefaultHandlers() throws Exception {
         final Path project = directory.resolve("railix.project.json");
         Files.writeString(project, CreatorProjects.lowercaseCli());
-        final var compiled = (CompileResult.Compiled) ProjectFiles.build(project, directory.resolve("home"), false).result();
+        final var compiled = (CompileResult.Compiled) ProjectSources.build(project, directory.resolve("home"), false).result();
         final var production = ApplicationBuilder.buildProduction(project, compiled);
         final var development = ApplicationBuilder.build(project, compiled);
         final java.util.Set<String> productionProvider;
@@ -270,7 +272,7 @@ final class ProviderPortabilityE2eTest {
 
     @Test
     void embeddedDefaultsUseVerifiedBundleOwnershipIncludingTheStructuralApp() throws Exception {
-        final StepCatalog catalog = ProjectFiles.catalog(directory.resolve("railix.project.json"), directory.resolve("home"));
+        final StepCatalog catalog = ProjectSources.catalog(directory.resolve("railix.project.json"), directory.resolve("home"));
 
         assertThat(catalog.find("railix.app")).isPresent();
         assertThat(catalog.definitions()).isNotEmpty().allSatisfy(definition -> {
@@ -431,7 +433,7 @@ final class ProviderPortabilityE2eTest {
         }
         final Path store = checkout.resolve("artifacts");
         final var catalog = StepCatalog.of().installSource(StepCatalog.bundleLock(bundle, store), store);
-        final var defaults = ProjectFiles.catalog(directory.resolve("railix.project.json"), directory.resolve("home"));
+        final var defaults = ProjectSources.catalog(directory.resolve("railix.project.json"), directory.resolve("home"));
         assertThat(catalog.definitions()).extracting(StepDefinition::id)
                 .containsExactlyElementsOf(defaults.definitions().stream().map(StepDefinition::id).toList());
         for (final var definition : catalog.definitions()) {

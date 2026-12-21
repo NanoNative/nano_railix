@@ -5,6 +5,7 @@ import dev.nanonative.railix.core.value.ValueShape;
 import dev.nanonative.railix.core.project.ProjectCompiler;
 import dev.nanonative.railix.core.project.CompileResult;
 import dev.nanonative.railix.core.step.StepDefinition;
+import dev.nanonative.railix.creator.tools.ApplicationBuilder;
 import thirdparty.production.ResourceLifecycleSteps;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;

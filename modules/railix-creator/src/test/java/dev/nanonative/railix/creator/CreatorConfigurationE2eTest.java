@@ -6,6 +6,8 @@ import dev.nanonative.railix.core.step.StepDefinition;
 import dev.nanonative.railix.core.value.RailixJson;
 import dev.nanonative.railix.core.value.RailixValue;
 import dev.nanonative.railix.core.value.ValueShape;
+import dev.nanonative.railix.creator.tools.ApplicationBuilder;
+import dev.nanonative.railix.creator.tools.ProjectSources;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Files;
@@ -31,7 +33,7 @@ final class CreatorConfigurationE2eTest extends CreatorServerE2eSupport {
                    "examples":[{"name":"request","payload":{}}]}],
                  "links":[{"from":"app.start","to":"api"},{"from":"api.next","to":"end"}]}
                 """);
-        final var built = ProjectFiles.build(project, home, true);
+        final var built = ProjectSources.build(project, home, true);
         final var artifact = Files.copy(ApplicationBuilder.buildProduction(project, built).jar(), directory.resolve("running.jar"));
         final Process app = LiveApplicationE2eTest.start(artifact, userHome, directory.resolve("live.log"));
         try {

@@ -1,4 +1,4 @@
-package dev.nanonative.railix.creator;
+package dev.nanonative.railix.creator.tools;
 
 import java.io.IOException;
 import java.lang.classfile.ClassFile;

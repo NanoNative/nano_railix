@@ -1,5 +1,6 @@
 package dev.nanonative.railix.creator;
 
+import dev.nanonative.railix.creator.tools.ProjectSources;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -98,7 +99,7 @@ final class ProjectSourceArtifactsE2eTest {
     void packagesOriginalSeparateDocumentsAndKeepsBothBuildOptionsIndependent() throws Exception {
         final Path source = directory.resolve("source/railix.project.json");
         Files.createDirectories(source.getParent());
-        final var documents = ProjectFiles.split(ProjectFiles.identify(CreatorProjects.nestedLowercase(), true), ProjectFiles.EMPTY_EXAMPLES);
+        final var documents = ProjectSources.split(ProjectSources.identify(CreatorProjects.nestedLowercase(), true), ProjectSources.EMPTY_EXAMPLES);
         Files.writeString(source, documents.project());
         Files.writeString(source.resolveSibling("railix.examples.json"), documents.examples());
         Files.writeString(source.resolveSibling("railix.creator.json"), CreatorDocument.EMPTY);
@@ -187,7 +188,7 @@ final class ProjectSourceArtifactsE2eTest {
         final Path project = directory.resolve("railix.project.json");
         try (var file = java.nio.channels.FileChannel.open(project, java.nio.file.StandardOpenOption.CREATE_NEW,
                 java.nio.file.StandardOpenOption.WRITE)) {
-            file.position(ProjectFiles.MAX_DOCUMENT_BYTES);
+            file.position(ProjectSources.MAX_DOCUMENT_BYTES);
             file.write(java.nio.ByteBuffer.wrap(new byte[] {' '}));
         }
         final Result local = run(List.of("build", project.toString()));
@@ -198,9 +199,9 @@ final class ProjectSourceArtifactsE2eTest {
         manifest.getMainAttributes().putValue("Manifest-Version", "1.0");
         manifest.getMainAttributes().putValue("Railix-Project-Id", "sha256-" + "0".repeat(64));
         try (var output = new JarOutputStream(Files.newOutputStream(jar), manifest)) {
-            output.putNextEntry(new JarEntry(ProjectFiles.ARCHIVE_ROOT + "railix.project.json"));
+            output.putNextEntry(new JarEntry(ProjectSources.ARCHIVE_ROOT + "railix.project.json"));
             final byte[] buffer = new byte[8192];
-            for (int bytes = 0; bytes <= ProjectFiles.MAX_DOCUMENT_BYTES; bytes += buffer.length) output.write(buffer);
+            for (int bytes = 0; bytes <= ProjectSources.MAX_DOCUMENT_BYTES; bytes += buffer.length) output.write(buffer);
             output.closeEntry();
         }
         final Path target = directory.resolve("restored/railix.project.json");
@@ -232,7 +233,7 @@ final class ProjectSourceArtifactsE2eTest {
         Files.createDirectories(project.getParent()); Files.writeString(project, CreatorProjects.nestedLowercase());
         final Result artifact = run(List.of("build", project.toString()));
         assertThat(artifact.status()).as(artifact.output()).isZero();
-        final Path journal = ProjectFiles.journal(project);
+        final Path journal = ProjectSources.journal(project);
         Files.createDirectories(journal.getParent()); Files.writeString(journal, "unfinished");
         final Result blocked = run(build ? List.of("build", project.toString(), "--include-project")
                 : List.of("creator", project.toString(), "--application", artifact.output().strip()));
@@ -256,7 +257,7 @@ final class ProjectSourceArtifactsE2eTest {
             final int length = Short.toUnsignedInt(data.getShort(offset + 28));
             if (offset + 46 + length > bytes.length) continue;
             final String name = new String(bytes, offset + 46, length, java.nio.charset.StandardCharsets.UTF_8);
-            if (name.equals(ProjectFiles.ARCHIVE_ROOT + "railix.project.json")) {
+            if (name.equals(ProjectSources.ARCHIVE_ROOT + "railix.project.json")) {
                 data.putInt(offset + 24, data.getInt(offset + 24) + adjustment); changed = true; break;
             }
         }
@@ -308,7 +309,7 @@ final class ProjectSourceArtifactsE2eTest {
             } finally { stop(tool); }
         }
         final Path tampered = directory.resolve("tampered.jar");
-        rewrite(signed, tampered, ProjectFiles.ARCHIVE_ROOT + "railix.project.json",
+        rewrite(signed, tampered, ProjectSources.ARCHIVE_ROOT + "railix.project.json",
                 CreatorProjects.nestedLowercase().replace("text.lowercase", "text.uppercase"));
         final Path target = directory.resolve("restored/railix.project.json");
         final Result opened = run(List.of("creator", target.toString(), "--application", tampered.toString()));
@@ -322,7 +323,7 @@ final class ProjectSourceArtifactsE2eTest {
     void bothSourceVariantsReportTheSamePhysicalExampleField(final boolean embedded) throws Exception {
         final Path source = directory.resolve("source/railix.project.json");
         Files.createDirectories(source.getParent());
-        final var documents = ProjectFiles.split(ProjectFiles.identify(CreatorProjects.nestedLowercase(), true), ProjectFiles.EMPTY_EXAMPLES);
+        final var documents = ProjectSources.split(ProjectSources.identify(CreatorProjects.nestedLowercase(), true), ProjectSources.EMPTY_EXAMPLES);
         Files.writeString(source, documents.project());
         final String invalid = documents.examples().replace("\"payload\":[],", "");
         final Result result;
@@ -331,7 +332,7 @@ final class ProjectSourceArtifactsE2eTest {
             final Result built = run(List.of("build", source.toString(), "--include-project"));
             assertThat(built.status()).as(built.output()).isZero();
             final Path corrupt = directory.resolve("invalid-example.jar");
-            rewrite(Path.of(built.output().strip()), corrupt, ProjectFiles.ARCHIVE_ROOT + "railix.examples.json", invalid);
+            rewrite(Path.of(built.output().strip()), corrupt, ProjectSources.ARCHIVE_ROOT + "railix.examples.json", invalid);
             result = run(List.of("creator", directory.resolve("restored/railix.project.json").toString(), "--application", corrupt.toString()));
             assertThat(directory.resolve("restored")).doesNotExist();
         } else {

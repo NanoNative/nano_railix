@@ -16,6 +16,7 @@ import dev.nanonative.railix.core.value.RailixData;
 import dev.nanonative.railix.core.value.RailixJson;
 import dev.nanonative.railix.core.value.RailixValue;
 import dev.nanonative.railix.core.value.ValueShape;
+import dev.nanonative.railix.creator.tools.ProjectSources;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -6698,7 +6699,7 @@ abstract class RailixCreatorBrowserSupport {
                   headers: mutationHeaders(),
                   body: source
                 }).then(async response => response.status + ' ' + await response.text())
-                """, ProjectFiles.identify(source, true));
+                """, ProjectSources.identify(source, true));
         assertThat(response).startsWith("200 ");
         page.reload();
         page.waitForFunction("""
