@@ -105,6 +105,7 @@ their base letter. Casing uses locale-independent Unicode code point mappings.
 | Done | `text.kebab-case` | T | STRING -> STRING | none | `HTTPServer ID` becomes `http-server-id` |
 | Done | `text.is-blank` | T | STRING -> BOOLEAN | none | Empty or all Java whitespace |
 | Done | `text.remove-prefix` | T | STRING -> STRING | `prefix:STRING`, default `""` | Remove one exact prefix if present |
+| Done | `text.substring` | F | STRING -> STRING | `from`, `to`, optional `fallback:STRING` | Include the start and exclude the end. Missing or reversed bounds use the fallback or return `invalid`. Equal bounds return empty text. |
 | Done | `text.remove-suffix` | T | STRING -> STRING | `suffix:STRING`, default `""` | Remove one exact suffix if present |
 | Done | `text.normalize-space` | T | STRING -> STRING | none | use `Character.isWhitespace`; strip outer whitespace; collapse each internal whitespace run to one ASCII space |
 | Done | `text.normalize-nfc` | T | STRING -> STRING | none | Unicode NFC; already-normalized text is unchanged |
@@ -151,7 +152,7 @@ existing value at that index. It performs no interpolation and invents no roundi
 
 ### Conversion, Normalization, And Translation
 
-For the three conversions with an optional `fallback`, a well-typed but unconvertible
+For conversions with an optional `fallback`, a well-typed but unconvertible
 value returns `invalid` unless an explicit fallback is set. In that case the result is
 `ok` with that value, including `0` or `false`. A valid conversion always wins.
 Source absence and type mismatches retain the normal host and contract rules.
@@ -160,6 +161,9 @@ Source absence and type mismatches retain the normal host and contract rules.
 | --- | --- | --- | --- | --- | --- |
 | Done | `text.to-number` | F | STRING -> NUMBER | Optional `fallback:NUMBER` | Accept only bounded JSON numbers, without surrounding whitespace |
 | Done | `text.to-boolean` | F | STRING -> BOOLEAN | Optional `fallback:BOOLEAN` | Accept only exact lowercase `true` and `false` |
+| Done | `text.to-date`, `number.to-date` | F | STRING or NUMBER -> STRING | Unit, zone, optional text date order and fallback | ISO date. Accept ISO dates, `dd.MM.uuuu` or explicit day-first or month-first slash dates. |
+| Done | `text.to-time`, `number.to-time` | F | STRING or NUMBER -> STRING | Unit, zone, optional fallback | `HH:mm:ss.SSS`. A local clock needs no date. A date alone has no time. |
+| Done | `text.to-timestamp`, `number.to-timestamp` | F | STRING or NUMBER -> NUMBER | Unit, optional text source zone and fallback | Signed 64-bit epoch milliseconds. A local date-time needs a zone. |
 | Done | `number.to-text` | T | NUMBER -> STRING | none | canonical plain JSON number; no exponent or redundant trailing zero |
 | Done | `number.to-boolean` | F | NUMBER -> BOOLEAN | Optional `fallback:BOOLEAN` | Accept only zero and one regardless of decimal scale |
 | Done | `boolean.to-text` | T | BOOLEAN -> STRING | none | return exact lowercase `true` or `false` |
@@ -169,6 +173,12 @@ Source absence and type mismatches retain the normal host and contract rules.
 | Planned | `text.parse-json` | F | STRING -> ANY | none | explicit bounded JSON normalization; nested values and exact decimals are retained; malformed input is `invalid` |
 | Planned | `text.parse-yaml` | F | STRING -> ANY | none | explicit bounded YAML normalization; nested values and exact decimals are retained; malformed input is `invalid` |
 | Planned | `text.parse-xml` | F | STRING -> ANY | none | explicit bounded XML normalization; nested values and exact decimals are retained; malformed input is `invalid` |
+
+Numbers and decimal text represent epoch milliseconds by default. Choose seconds explicitly.
+Numeric instants default to UTC. ISO date-times keep their offset unless a display zone is set.
+Use `+05:30` or `Europe/Berlin` for example. A gap or overlap in a local date-time requires
+an explicit offset. Invalid calendar days, overflowing instants and sub-millisecond times
+use the fallback or `invalid`. No conversion reads today's date or the server's default zone.
 
 Formats are never guessed. Parsing uses the same UTF-8, size, depth, scalar, and canonical
 number limits as `RailixData`.
@@ -373,6 +383,14 @@ and compiled nested programs. Constructors are never a Step startup hook.
 Additional `.outcome(...)` calls declare explicit non-primary results such as `invalid` or `empty`.
 Optional `.displayName(...)` and `.searchTerms(...)` values affect only Creator presentation and
 search; compiler and runtime behavior remains entirely in the functional contract.
+
+Add `.textRange("left", "right")` to let users select text in an Example. Creator shows
+the selected ranges across recorded inputs before adding the Step. Only the chosen options
+enter the project. Resolve them with `configuration.textRange("left", "right", text)`.
+Open bounds mean start and end. Positions count Unicode code points from 0, or backwards
+from -1. Literal markers count non-overlapping matches from 1, or from the right with -1.
+The end search begins at the resolved start. For `shop.example/invoices/INV-42.pdf`,
+after the second `/` and before the next `.` selects `INV-42`.
 
 The catalog above owns supported unary behavior; ADR 0021 records the rationale. Immutable locked Step bundles are implemented; repository acquisition and
 the reusable Step template remain roadmap Item 4.

@@ -1,14 +1,18 @@
 package dev.nanonative.railix.stdlib;
 
 import dev.nanonative.railix.core.step.StepDefinition;
+import dev.nanonative.railix.core.step.StepDefinition.Input;
 import dev.nanonative.railix.core.value.RailixData;
 import dev.nanonative.railix.core.value.RailixValue;
 import dev.nanonative.railix.core.value.ValueRefinement;
 import dev.nanonative.railix.core.value.ValueShape;
 
+import java.time.DateTimeException;
+import java.time.ZoneId;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 
 /** Small, stateless unary Steps usable as mapped graph nodes or in an ordered nested Step input. */
 public final class PrimitiveSteps {
@@ -52,6 +56,19 @@ public final class PrimitiveSteps {
                         PrimitiveStepHandlers.RemovePrefix.class),
                 textOperation("text.remove-suffix", "suffix", ValueShape.STRING,
                         PrimitiveStepHandlers.RemoveSuffix.class),
+                StepDefinition.named("text.substring", "1")
+                        .transform(ValueShape.STRING, ValueShape.STRING)
+                        .searchTerms("extract", "between", "slice")
+                        .textRange("from", "to")
+                        .input("fallback", Input.json(ValueShape.STRING).optional())
+                        .outcome("invalid")
+                        .implementation(PrimitiveStepHandlers.Substring.class),
+                temporal(ValueShape.STRING, "date", PrimitiveStepHandlers.ToDate.class),
+                temporal(ValueShape.NUMBER, "date", PrimitiveStepHandlers.ToDate.class),
+                temporal(ValueShape.STRING, "time", PrimitiveStepHandlers.ToTime.class),
+                temporal(ValueShape.NUMBER, "time", PrimitiveStepHandlers.ToTime.class),
+                temporal(ValueShape.STRING, "timestamp", PrimitiveStepHandlers.ToTimestamp.class),
+                temporal(ValueShape.NUMBER, "timestamp", PrimitiveStepHandlers.ToTimestamp.class),
                 conversion("text.to-number", ValueShape.STRING, ValueShape.NUMBER,
                         PrimitiveStepHandlers.TextToNumber.class),
                 conversion("text.to-boolean", ValueShape.STRING, ValueShape.BOOLEAN,
@@ -264,6 +281,35 @@ public final class PrimitiveSteps {
                 .input("fallback", StepDefinition.Input.json(to).optional())
                 .outcome("invalid")
                 .implementation(implementation);
+    }
+
+    private static StepDefinition temporal(
+            final ValueShape source, final String name, final Class<?> implementation
+    ) {
+        final boolean timestamp = name.equals("timestamp");
+        final ValueShape result = timestamp ? ValueShape.NUMBER : ValueShape.STRING;
+        final String prefix = source == ValueShape.STRING ? "text" : "number";
+        final var definition = StepDefinition.named(prefix + ".to-" + name, "1")
+                .transform(source, result)
+                .searchTerms("to" + name, "epoch")
+                .input("unit", Input.options(Input.option("milliseconds"), Input.option("seconds"))
+                        .defaultOption("milliseconds"));
+        if (source == ValueShape.STRING && name.equals("date")) {
+            definition.input("date_order", Input.options(Input.option("unambiguous"), Input.option("day_first"),
+                    Input.option("month_first")).defaultOption("unambiguous"));
+        }
+        if (!timestamp || source == ValueShape.STRING) {
+            definition.input("zone", Input.json(ValueShape.STRING).optional().validation(String.class, zone -> {
+                try {
+                    ZoneId.of(zone);
+                    return Optional.empty();
+                } catch (final DateTimeException invalid) {
+                    return Optional.of("Use UTC, an offset like +02:00 or a zone like Europe/Berlin.");
+                }
+            }));
+        }
+        return definition.input("fallback", Input.json(result).optional())
+                .outcome("invalid").implementation(implementation);
     }
 
     private static StepDefinition utcMillis() {

@@ -1,14 +1,34 @@
 package thirdparty.conformance;
 
+import dev.nanonative.railix.core.step.StepDefinition;
 import dev.nanonative.railix.core.step.StepInput;
 import dev.nanonative.railix.core.step.StepResult;
 import dev.nanonative.railix.core.value.RailixValue;
+import dev.nanonative.railix.core.value.ValueShape;
 
+import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 
 /** Real third-party Step implementations used by the generic contract conformance application. */
 public final class GenericContractSteps {
     private GenericContractSteps() {
+    }
+
+    /** Masks a selected part of the text with provider-owned input names. */
+    public static final class Mask {
+        public static List<StepDefinition> definitions() {
+            return List.of(StepDefinition.named("acme.mask", "1")
+                    .transform(ValueShape.STRING, ValueShape.STRING)
+                    .textRange("left", "right").outcome("invalid").implementation(Mask.class));
+        }
+
+        public static StepResult process(final StepInput configuration, final StepInput input) {
+            final String text = input.string("value");
+            return configuration.textRange("left", "right", text)
+                    .map(range -> StepResult.outcome(input.primaryOutcome()).output("value", RailixValue.string(
+                            text.substring(0, range.start()) + "***" + text.substring(range.end()))))
+                    .orElseGet(() -> StepResult.outcome("invalid"));
+        }
     }
 
     /** Adds the namespace used by the external field catalog. */

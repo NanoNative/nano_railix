@@ -2084,3 +2084,32 @@ body[data-workspace-source="live"] .world-label.draft-removed { opacity:.5; }
   body:has(#workspace-source:not([hidden])) #example-session { grid-column:3; }
 }
 @media(min-width:1101px) { body:has(#workspace-source:not([hidden])) .workbench-header { grid-template-columns:104px minmax(140px,1fr) max-content max-content; } }
+
+.range-value { display: grid; flex: 1 1 100%; gap: 3px; min-width: 0; }
+.range-value::before { content: "Select text to use a range"; font: 12px var(--sans); color: var(--muted); }
+.range-value textarea[readonly] {
+  display: block; field-sizing: content; width: 100%; min-width: 0; min-height: 36px; max-height: 150px;
+  resize: none; font: 13px/1.5 var(--mono); color: var(--green); cursor: text; white-space: pre-wrap;
+}
+.range-value textarea::selection { color: var(--hud-recess); background: var(--accent); }
+.range-rules { display: grid; gap: 6px; flex-basis: 100%; min-width: 0; color: var(--ink); font-size: 13px; }
+.range-rules > div { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.range-rules > div button { margin-left: auto; font-size: 18px; }
+.range-rules > div select { flex: 1; min-width: 0; }
+.range-rules button[data-range-rule] {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 8px;
+  padding: 10px; white-space: normal; text-align: left; height: auto; overflow-wrap: anywhere;
+  border: 1px solid var(--hud-border); background: var(--hud-recess);
+}
+.range-rules button strong { grid-column: 1 / -1; color: var(--accent); }
+.range-rules button small { grid-column: 1 / -1; }
+.range-rules button :is(small,span) { color: var(--muted); }
+.range-rules button :is(code,em) { text-align: right; }
+.range-rules button em { color: var(--red); }
+.range-rules button[data-range-rule]:is(:focus-visible, :hover) { border-color: var(--accent); background: var(--panel); }
+.range-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(126px, 100%), 1fr)); gap: 6px 12px; }
+.range-fields > small { grid-column: 1 / -1; color: var(--muted); line-height: 1.5; }
+.range-fields .inspector-section { padding: 0; margin: 0; min-width: 0; border: 0; }
+.range-fields .section-heading { flex-wrap: wrap; align-items: center; min-height: 36px; margin: 0; gap: 0 4px; }
+.range-fields .section-heading .input-reset { min-height: 32px; }
+.range-fields .inspector-section > input, .range-fields select { width: 100%; }

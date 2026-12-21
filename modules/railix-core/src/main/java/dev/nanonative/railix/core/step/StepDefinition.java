@@ -916,6 +916,24 @@ public final class StepDefinition {
         }
     }
 
+    private static OptionsInput textBoundary(final String open, final String marker) {
+        return Input.options(
+                Input.option(open),
+                Input.option("position").input("index", Input.json(ValueShape.NUMBER)
+                        .validation(Integer.class, index -> Optional.empty())),
+                Input.option(marker)
+                        .input("text", Input.json(ValueShape.STRING).validation(String.class, text -> text.isEmpty()
+                                ? Optional.of("Enter a non-empty delimiter.") : Optional.empty()))
+                        .input("occurrence", Input.json(ValueShape.NUMBER).defaultValue(RailixValue.number(1))
+                                .validation(Integer.class, n -> n == 0
+                                        ? Optional.of("Use 1 for the first match or -1 for the last.") : Optional.empty()))
+        ).defaultOption(open);
+    }
+
+    List<String> textRange() {
+        return textRange;
+    }
+
     private final String id;
     private final String version;
     private final String displayName;
@@ -930,6 +948,7 @@ public final class StepDefinition {
     private final List<Result> results;
     private final List<Example> examples;
     private final String exampleTarget;
+    private final List<String> textRange;
     private final int maximumInstances;
     private final Source source;
     private final ImplementationAddress implementation;
@@ -953,6 +972,7 @@ public final class StepDefinition {
         results = immutable(builder.results);
         examples = immutable(builder.examples);
         exampleTarget = builder.exampleTarget;
+        textRange = builder.textRange;
         maximumInstances = builder.maximumInstances;
         source = builder.sourceName == null
                 ? null
@@ -1318,6 +1338,7 @@ public final class StepDefinition {
         private String primaryOutcome;
         private String sourceName;
         private String exampleTarget;
+        private List<String> textRange = List.of();
         private boolean continuations;
 
         private Builder(final String id, final String version) {
@@ -1435,6 +1456,27 @@ public final class StepDefinition {
             receives.add(input);
             returns.add(output);
             if (primaryOutcome == null) primaryOutcome = "ok";
+            return this;
+        }
+
+        /**
+         * Adds two ordinary options inputs for a selectable text range. Both ends are open by
+         * default. The start accepts a position or an after marker, the end a position or a
+         * before marker. Resolve them with {@link StepInput#textRange(String, String, String)}.
+         *
+         * @param from name of the inclusive start input
+         * @param to name of the exclusive end input
+         * @return this builder
+         * @throws IllegalArgumentException for blank, duplicate or repeated range names
+         */
+        public Builder textRange(final String from, final String to) {
+            final Field start = new Field(from, textBoundary("start", "after"));
+            final Field end = new Field(to, textBoundary("end", "before"));
+            if (!textRange.isEmpty() || from.equals(to))
+                throw new IllegalArgumentException("A text range requires two distinct inputs and may be declared once.");
+            textRange = List.of(from, to);
+            inputs.add(start);
+            inputs.add(end);
             return this;
         }
 

@@ -830,6 +830,28 @@ class PrimitiveStepsCreatorProjectE2eTest {
         );
     }
 
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            position | index      | 1.5        | PROJECT_INPUT_VALIDATION_TYPE
+            position | index      | 2147483648 | PROJECT_INPUT_VALIDATION_TYPE
+            after    | occurrence | 0          | PROJECT_INPUT_VALIDATION_INVALID
+            after    | text       | ""         | PROJECT_INPUT_VALIDATION_INVALID
+            """)
+    void invalidSubstringSettingIdentifiesTheField(
+            final String option, final String field, final String value, final String code
+    ) {
+        final String settings = """
+                {"from":{"option":"%s","inputs":{%s"%s":%s}}}
+                """.formatted(option, field.equals("occurrence") ? "\"text\":\"/\"," : "", field, value);
+        final var result = ProjectCompiler.compileApplication(
+                configuredProject(List.of("text.substring"), "text.substring", settings, "\"abc\""), catalog());
+        assertThat(result).isInstanceOfSatisfying(CompileResult.Rejected.class, rejected ->
+                assertThat(rejected.diagnostics()).singleElement().satisfies(issue -> {
+                    assertThat(issue.code()).isEqualTo(code);
+                    assertThat(issue.path()).isEqualTo("nodes[2].inputs.steps[0].inputs.from.inputs." + field);
+                }));
+    }
+
     private static void assertUnknownConfiguration(final String primitive, final String input) {
         final String source = project(List.of(primitive), input).replace(
                 "{\"use\":\"" + primitive + "\",\"inputs\":{}}",

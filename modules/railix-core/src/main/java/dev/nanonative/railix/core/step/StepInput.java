@@ -616,6 +616,51 @@ public sealed class StepInput permits StepInput.ManagedInput, StepInput.FlowInpu
         return options;
     }
 
+    /** A half-open pair of Java string offsets suitable for {@link String#substring(int, int)}. */
+    public record TextRange(int start, int end) { }
+
+    /**
+     * Resolves a declared text range on this configuration. Positions count Unicode code points
+     * from zero or backwards from the end. Markers count non-overlapping matches from one or
+     * backwards from minus one. The end marker is sought only in the remaining suffix.
+     *
+     * @param from name of the start option
+     * @param to name of the end option
+     * @param source original text
+     * @return offsets into the source, or empty for a missing, reversed or out-of-bounds range
+     * @throws IllegalArgumentException for an undeclared option or a null source
+     */
+    public Optional<TextRange> textRange(final String from, final String to, final String source) {
+        if (source == null) throw new IllegalArgumentException("Text range requires a source.");
+        final int start = textBoundary(source, from, 0);
+        if (start < 0) return Optional.empty();
+        final int end = textBoundary(source, to, start);
+        return end < start ? Optional.empty() : Optional.of(new TextRange(start, end));
+    }
+
+    private int textBoundary(final String source, final String name, final int start) {
+        final String mode = option(name);
+        if (mode.equals("start")) return 0;
+        if (mode.equals("end")) return source.length();
+        final StepInput bound = selected(name);
+        if (mode.equals("position")) {
+            final int index = ((RailixValue.NumberValue) bound.value("index")).value().intValueExact();
+            if (Math.abs((long) index) > source.codePointCount(0, source.length())) return -1;
+            return source.offsetByCodePoints(index < 0 ? source.length() : 0, index);
+        }
+        final String marker = bound.string("text");
+        final int occurrence = ((RailixValue.NumberValue) bound.value("occurrence")).value().intValueExact();
+        if (marker.isEmpty() || occurrence == 0) return -1;
+        final boolean forward = occurrence > 0;
+        int cursor = forward ? start : source.length() - marker.length();
+        for (int remaining = occurrence; ; remaining += forward ? -1 : 1) {
+            final int match = forward ? source.indexOf(marker, cursor) : source.lastIndexOf(marker, cursor);
+            if (match < start) return -1;
+            if (remaining == 1 || remaining == -1) return mode.equals("after") ? match + marker.length() : match;
+            cursor = forward ? match + marker.length() : match - marker.length();
+        }
+    }
+
     public String string(final String name) {
         return switch (value(name)) {
             case RailixValue.StringValue string -> string.value();

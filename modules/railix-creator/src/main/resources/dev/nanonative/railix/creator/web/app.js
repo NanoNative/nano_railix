@@ -3899,6 +3899,13 @@ function nestedStep(operation, input, locator, step, index, size) {
   const previewInput = programPath(locator);
   const comparison = input.program_role === 'predicate' && size === 1;
   const choices = comparison ? matcherDefinitions(input.program_shape) : [];
+  const settings = [...locator, index, "inputs"];
+  const range = definition.text_range;
+  const fields = range ? `<div class="range-fields">
+    ${inputFields(operation, definition.inputs.filter(field => range.includes(field.name)), settings, definition.inputs)}
+    <small>Positions start at 0. Match 1 is first, -1 is last.</small>
+    </div>${inputFields(operation, definition.inputs.filter(field => !range.includes(field.name)), settings, definition.inputs)}`
+    : inputFields(operation, definition.inputs, settings);
   return `
     <div class="nested-step" data-setting-path="${html(inputDiagnosticPath(operation.id,[...locator,index]))}" tabindex="-1">
       <div class="nested-step-summary">
@@ -3910,7 +3917,7 @@ function nestedStep(operation, input, locator, step, index, size) {
         <span data-preview-input="${html(previewInput)}" data-preview-slot="${index}">${
           previewStage(operation, previewInput, index)
         }</span>
-        ${inputFields(operation, definition.inputs, [...locator, index, "inputs"])}
+        ${fields}
       </div>
       ${comparison ? '' : orderedActions('nested', index, size, `data-program-locator="${locatorToken(locator)}"`)}
     </div>`;
@@ -3925,6 +3932,14 @@ function orderedActions(kind, index, size, scope, removable = true) {
       <i class="hud-symbol" data-symbol="trash" aria-hidden="true"></i></button></div>`;
 }
 
+function acceptsProgramStep(definition, input, shape, stats) {
+  return definition.kind === "step" && !authoredOutcomeInput(definition)
+    && definition.receives.length === 1 && definition.returns.length === 1
+    && (input.program_role !== "predicate" || definition.outcomes.length === 1)
+    && (input.program_role !== "transform" || definition.returns[0]?.shape !== "boolean")
+    && portAcceptsValue(definition.receives[0], shape, stats);
+}
+
 function nestedOptions(operation, input, locator, scopeInputs, scopeBase) {
   const values = programValues(operation, input, locator, scopeInputs, scopeBase);
   const predicate = input.program_role === "predicate";
@@ -3937,12 +3952,7 @@ function nestedOptions(operation, input, locator, scopeInputs, scopeBase) {
   const stats = values.map(valueStats);
   const query = queryAt(state.stepQueries, locator).trim().toLowerCase();
   const options = state.catalog
-    .filter(definition => definition.kind === "step")
-    .filter(definition => !authoredOutcomeInput(definition))
-    .filter(definition => definition.receives.length === 1 && definition.returns.length === 1)
-    .filter(definition => !predicate || definition.outcomes.length === 1)
-    .filter(definition => input.program_role !== "transform" || definition.returns[0]?.shape !== "boolean")
-    .filter(definition => portAcceptsValue(definition.receives[0], shape, stats))
+    .filter(definition => acceptsProgramStep(definition, input, shape, stats))
     .filter(definition => definitionMatchesQuery(definition, query));
   if (predicate) {
     options.sort((left, right) => Number(right.returns[0]?.shape === "boolean")
@@ -4956,13 +4966,13 @@ function removeListItem(locator, index, input = {}) {
   dirty();
 }
 
-function addNested(locator, id) {
+function addNested(locator, id, inputs) {
   const definition = definitionOf(id);
   const steps = programAt(editableOperation(locator), locator);
   if (!definition || !Array.isArray(steps)) {
     return;
   }
-  steps.push({ use: id, inputs: defaultInputs(definition.inputs) });
+  steps.push({ use: id, inputs: inputs ?? defaultInputs(definition.inputs) });
   delete state.stepQueries[locatorToken(locator)];
   dirty();
 }
@@ -6513,7 +6523,7 @@ function renderPreview() {
     const name = slot.dataset.inputResult;
     const content = inputs.has(name)
       ? `<span class="value-status">Value used</span>${exampleValue(inputs.get(name), `data-preview-input-value="${html(name)}"`)}` : "";
-    if (slot.innerHTML !== content) slot.innerHTML = content;
+    renderDockMarkup(slot, content);
   });
   const first = document.querySelector("[data-preview-input-value]");
   if (first && state.selection.type === "step") first.id = "preview-source";
@@ -6524,14 +6534,165 @@ function renderPreview() {
       || diagnostic.node_name && diagnostic.message===diagnostic.node_name+': '+message) ? '' : message;
   }
   document.querySelectorAll("[data-preview-slot]").forEach(slot => {
-    slot.innerHTML = previewStage(
+    renderDockMarkup(slot, previewStage(
       operation,
       slot.dataset.previewInput,
       Number(slot.dataset.previewSlot)
-    );
+    ));
   });
+  enableTextRanges(operation, inputs);
   refreshCandidateSelection();
   renderFieldDiagnostics(operation);
+}
+
+function enableTextRanges(operation, inputs) {
+  if (state.preview?.step !== operation.id || state.selection.type !== "step") return;
+  for (const input of definitionOf(operation.use).inputs) {
+    if (input.type !== "steps" || !input.value_source?.input || input.program_role === "predicate") continue;
+    const locator = ["inputs", input.name];
+    const path = programPath(locator);
+    const index = configuredProgram(operation, locator).length - 1;
+    const source = input.value_source.input;
+    const stage = preview => preview.stages.filter(item => item.input === path)[index]?.value;
+    const value = index < 0 ? inputs.get(source) : stage(state.preview);
+    if (typeof value !== "string" || !value) continue;
+    const output = index < 0
+      ? [...document.querySelectorAll("[data-preview-input-value]")].find(el => el.dataset.previewInputValue === source)
+      : [...document.querySelectorAll("[data-preview-slot]")].find(el =>
+          el.dataset.previewInput === path && Number(el.dataset.previewSlot) === index)?.querySelector("output");
+    if (!output) continue;
+    const example = selectedTraceCase()?.id;
+    if (output.classList.contains("range-value") && output.rangeExample === example) continue;
+    const providers = state.catalog.filter(definition => definition.text_range
+      && acceptsProgramStep(definition, input, "string", []));
+    if (!providers.length) continue;
+    output.parentElement.querySelector(".range-rules")?.remove();
+    output.rangeExample = example;
+    output.classList.add("range-value");
+    const field = document.createElement("textarea");
+    field.rows = 1;
+    field.readOnly = true;
+    field.setAttribute("aria-label", "Select text to use a range");
+    field.textContent = output.textContent;
+    output.replaceChildren(field);
+    field.addEventListener("select", () => {
+      output.parentElement.querySelector(".range-rules")?.remove();
+      // The preview shows quoted JSON. A partial escape or surrogate is not a selectable character.
+      const offset = n => JSON.parse(field.value.slice(0, Math.max(1, Math.min(n, field.value.length - 1))) + '"').length;
+      let start, end;
+      try {
+        start = offset(field.selectionStart);
+        end = offset(field.selectionEnd);
+      } catch {
+        return;
+      }
+      if (start >= end || [start, end].some(i => /[\uDC00-\uDFFF]/.test(value[i]))) return;
+      const examples = state.previewCases.filter(p => p.step === operation.id).map(p => ({
+        name: p.example_name,
+        value: index < 0 ? (Object.hasOwn(p.inputs, input.name) ? p.inputs[input.name] : p.inputs[source]) : stage(p)
+      }));
+      const stats = examples.filter(item => typeof item.value === "string").map(item => valueStats(item.value));
+      const compatible = providers.filter(p => portAcceptsValue(p.receives[0], "string", stats));
+      if (!compatible.length) return;
+      const panel = rangeRules(value, start, end, examples, compatible, (provider, bounds) => {
+        if (!output.isConnected || selectedOperation()?.id !== operation.id || selectedTraceCase()?.id !== example
+            || configuredProgram(selectedOperation(), locator).length !== index + 1) return;
+        const settings = defaultInputs(provider.inputs);
+        provider.text_range.forEach((name, i) => {
+          if (bounds[i]) settings[name] = bounds[i];
+          else delete settings[name];
+        });
+        addNested(locator, provider.id, settings);
+      });
+      output.after(panel);
+      field.onkeydown = event => {
+        if (event.key === "Escape") {
+          event.stopPropagation();
+          panel.remove();
+          field.setSelectionRange(0, 0);
+        }
+      };
+    });
+  }
+}
+
+function rangeRules(value, start, end, examples, providers, apply) {
+  const panel = document.createElement("div");
+  panel.className = "range-rules";
+  panel.innerHTML = `<div><strong>Use selection</strong>
+    ${providers.length === 1 ? html(stepName(providers[0])) : `<select aria-label="Step for selection">
+      ${providers.map(p => `<option>${html(stepName(p))}</option>`).join("")}</select>`}
+    <button type="button" aria-label="Dismiss selection">&times;</button></div>`;
+  panel.querySelector("button").onclick = () => panel.remove();
+  function position(offset) {
+    let index = 0;
+    for (const point of value) {
+      if (offset <= 0) break;
+      offset -= point.length;
+      index++;
+    }
+    return {option: "position", inputs: {index}};
+  }
+  const fixed = [position(start), position(end)];
+  const markers = [...fixed];
+  const after = value.slice(0, start).match(/[\p{P}\p{Zs}\p{Sm}]$/u)?.[0];
+  const before = value.slice(end).match(/^[\p{P}\p{Zs}\p{Sm}]/u)?.[0];
+  function marker(option, text, part) {
+    let occurrence = 0;
+    for (let i = part.indexOf(text); i >= 0; i = part.indexOf(text, i + text.length)) occurrence++;
+    return {option, inputs: occurrence > 1 ? {text, occurrence} : {text}};
+  }
+  if (after) markers[0] = marker("after", after, value.slice(0, start));
+  else if (!start) markers[0] = null;
+  if (before) markers[1] = marker("before", before, value.slice(start, end + before.length));
+  else if (end === value.length) markers[1] = null;
+
+  function suggest(id, bounds) {
+    const label = bounds.map((bound, i) => {
+      if (!bound) return i ? "End" : "Start";
+      const {text, occurrence, index} = bound.inputs;
+      if (index !== undefined) return (i ? "To " : "From ") + index;
+      return (i ? "Before " : "After ") + JSON.stringify(text) + (occurrence ? " #" + occurrence : "");
+    }).join("  |  ");
+    const matches = examples.map(example => {
+      const text = example.value;
+      if (typeof text !== "string") return;
+      const boundary = (bound, from, open) => {
+        if (!bound) return open;
+        const {index, occurrence = 1, text: token} = bound.inputs;
+        if (index !== undefined) {
+          let offset = 0;
+          for (let i = 0; i < index; i++) {
+            if (offset >= text.length) return -1;
+            offset += text.codePointAt(offset) > 0xffff ? 2 : 1;
+          }
+          return offset;
+        }
+        let offset = from;
+        for (let n = 0; n < occurrence; n++) {
+          const found = text.indexOf(token, offset);
+          if (found < 0) return -1;
+          offset = found + token.length;
+        }
+        return bound.option === "after" ? offset : offset - token.length;
+      };
+      const left = boundary(bounds[0], 0, 0);
+      if (left < 0) return;
+      const right = boundary(bounds[1], left, text.length);
+      if (right >= left) return text.slice(left, right);
+    });
+    const button = document.createElement("button");
+    button.type = "button";
+    button.dataset.rangeRule = id;
+    button.innerHTML = `<strong>${html(label)}</strong><small>${matches.filter(m => m !== undefined).length} of ${matches.length} matched</small>
+      ${matches.map((match, i) => `<span>${html(examples[i].name)}</span>
+        ${match === undefined ? "<em>invalid</em>" : `<code>${html(JSON.stringify(match))}</code>`}`).join("")}`;
+    button.onclick = () => apply(providers[panel.querySelector("select")?.selectedIndex ?? 0], bounds);
+    panel.append(button);
+  }
+  if (after || before) suggest("markers", markers);
+  suggest("positions", fixed);
+  return panel;
 }
 
 function refreshCandidateSelection() {

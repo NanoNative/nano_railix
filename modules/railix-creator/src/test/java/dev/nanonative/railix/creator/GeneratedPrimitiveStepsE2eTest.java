@@ -185,6 +185,8 @@ final class GeneratedPrimitiveStepsE2eTest {
             kebabCaseSkipsRepeatedSeparators              | text.kebab-case      | "  order___ID..Code  "                                   | "order-id-code"
             kebabCaseLowercasesSupplementaryLetters       | text.kebab-case      | "\\ud801\\udc00 Zone"                                    | "\\ud801\\udc28-zone"
             emptyIdentifierStaysEmpty                     | text.camel-case      | ""                                                       | ""
+            substringWithOpenBoundsKeepsTheWholeValue     | text.substring       | "invoices/INV-42.pdf"                                    | "invoices/INV-42.pdf"
+            substringWithOpenBoundsPreservesEmptyText     | text.substring       | ""                                                       | ""
             blankAcceptsEmptyText                         | text.is-blank        | ""                                                       | true
             blankAcceptsUnicodeWhitespace                 | text.is-blank        | " \\t\\u2003"                                            | true
             blankRejectsVisibleText                       | text.is-blank        | " 0 "                                                    | false
@@ -271,6 +273,15 @@ final class GeneratedPrimitiveStepsE2eTest {
     ) {
         assertThat(result(primitive, input))
                 .isEqualTo(((RailixJson.Parsed) RailixJson.parse(expected)).value());
+    }
+
+    @ParameterizedTest
+    @MethodSource("dev.nanonative.railix.creator.PrimitiveGeneratedApplications#transformations")
+    void configuredTransformationWritesItsResultOrPreservesTheTarget(
+            final PrimitiveGeneratedApplications.Transformation test
+    ) {
+        assertThat(preservedTarget(test.step(), test.settings(), test.input()))
+                .isEqualTo(((RailixJson.Parsed) RailixJson.parse(test.expected())).value());
     }
 
     @Test
@@ -1563,7 +1574,7 @@ final class GeneratedPrimitiveStepsE2eTest {
     void listSumOutOfDomainResultDoesNotWriteItsTarget() {
         final String maximum = "9".repeat(1_024);
 
-        assertThat(collectionTarget("list.sum", "{}", "[" + maximum + "," + maximum + "]"))
+        assertThat(preservedTarget("list.sum", "{}", "[" + maximum + "," + maximum + "]"))
                 .isEqualTo(RailixValue.string("kept"));
     }
 
@@ -1588,7 +1599,7 @@ final class GeneratedPrimitiveStepsE2eTest {
 
     @Test
     void listSumInvalidOutcomeDoesNotWriteItsTarget() {
-        assertThat(collectionTarget("list.sum", "{}", "[1,\"two\"]"))
+        assertThat(preservedTarget("list.sum", "{}", "[1,\"two\"]"))
                 .isEqualTo(RailixValue.string("kept"));
     }
 
@@ -1621,7 +1632,7 @@ final class GeneratedPrimitiveStepsE2eTest {
 
     @Test
     void listMinEmptyOutcomeDoesNotWriteItsTarget() {
-        assertThat(collectionTarget("list.min", "{}", "[]"))
+        assertThat(preservedTarget("list.min", "{}", "[]"))
                 .isEqualTo(RailixValue.string("kept"));
     }
 
@@ -1633,7 +1644,7 @@ final class GeneratedPrimitiveStepsE2eTest {
 
     @Test
     void listMinInvalidOutcomeDoesNotWriteItsTarget() {
-        assertThat(collectionTarget("list.min", "{}", "[1,false]"))
+        assertThat(preservedTarget("list.min", "{}", "[1,false]"))
                 .isEqualTo(RailixValue.string("kept"));
     }
 
@@ -1666,7 +1677,7 @@ final class GeneratedPrimitiveStepsE2eTest {
 
     @Test
     void listMaxEmptyOutcomeDoesNotWriteItsTarget() {
-        assertThat(collectionTarget("list.max", "{}", "[]"))
+        assertThat(preservedTarget("list.max", "{}", "[]"))
                 .isEqualTo(RailixValue.string("kept"));
     }
 
@@ -1678,7 +1689,7 @@ final class GeneratedPrimitiveStepsE2eTest {
 
     @Test
     void listMaxInvalidOutcomeDoesNotWriteItsTarget() {
-        assertThat(collectionTarget("list.max", "{}", "[1,null]"))
+        assertThat(preservedTarget("list.max", "{}", "[1,null]"))
                 .isEqualTo(RailixValue.string("kept"));
     }
 
@@ -1732,7 +1743,7 @@ final class GeneratedPrimitiveStepsE2eTest {
 
     @Test
     void listPercentileEmptyOutcomeDoesNotWriteItsTarget() {
-        assertThat(collectionTarget("list.percentile", "{}", "[]"))
+        assertThat(preservedTarget("list.percentile", "{}", "[]"))
                 .isEqualTo(RailixValue.string("kept"));
     }
 
@@ -1744,7 +1755,7 @@ final class GeneratedPrimitiveStepsE2eTest {
 
     @Test
     void listPercentileInvalidOutcomeDoesNotWriteItsTarget() {
-        assertThat(collectionTarget("list.percentile", "{}", "[1,\"two\"]"))
+        assertThat(preservedTarget("list.percentile", "{}", "[1,\"two\"]"))
                 .isEqualTo(RailixValue.string("kept"));
     }
 
@@ -2016,7 +2027,7 @@ final class GeneratedPrimitiveStepsE2eTest {
         return (RunResult.Succeeded) applications.run(application, context(input));
     }
 
-    private RailixValue collectionTarget(
+    private RailixValue preservedTarget(
             final String primitive,
             final String config,
             final String input
