@@ -95,7 +95,6 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-failsafe-plugin</artifactId>
-                <version>${maven.surefire.version}</version>
                 <configuration>
                     <failIfNoTests>true</failIfNoTests>
                     <forkedProcessTimeoutInSeconds>${railix.test.fork.timeout.seconds}</forkedProcessTimeoutInSeconds>
@@ -148,6 +147,7 @@
                         </goals>
                         <configuration>
                             <argLine>@{jacocoMobileArgLine}</argLine>
+                            <forkCount>${railix.test.forks}</forkCount>
                             <groups>responsive</groups>
                             <includes>
                                 <include>**/RailixCreator*BrowserIT.java</include>
@@ -202,7 +202,7 @@
                         </goals>
                         <configuration>
                             <propertyName>jacocoMobileArgLine</propertyName>
-                            <destFile>${project.build.directory}/jacoco-mobile.exec</destFile>
+                            <destFile>${project.build.directory}/jacoco-mobile-${surefire.forkNumber}.exec</destFile>
                             <append>false</append>
                             <includes>
                                 <include>dev.nanonative.railix.*</include>
