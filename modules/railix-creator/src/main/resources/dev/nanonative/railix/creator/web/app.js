@@ -3197,18 +3197,20 @@ function nextStepControls(operation) {
   return `<section class="next-routes" aria-label="Next Steps">
     ${declared.map(outcome => {
       const connection = outcomeConnection(operation, outcome);
+      const label = outcomeLabel(operation, outcome);
       const insertable = insertionAllowed(operation, outcome);
       return `<div>
-        <span><strong>${html(outcomeLabel(operation, outcome))}</strong>${stepDestination(connection)}</span>
-        <button class="button" type="button" data-add-outcome="${html(outcome)}"
-                ${insertable ? "" : "disabled"}>Add Step</button>
+        <span><strong>${html(label)}</strong>${stepDestination(connection, label)}</span>
+        <button class="button" type="button" data-add-outcome="${html(outcome)}" aria-label="Add Step to ${html(label)}"
+                ${insertable ? "" : "disabled"}><i class="hud-symbol" data-symbol="plus" aria-hidden="true"></i>Add Step</button>
       </div>`;
     }).join("")}
   </section>`;
 }
 
-function stepDestination(connection) {
-  return connection.target ? `<button type="button" class="step-destination" data-navigate-step="${html(connection.target)}">${html(connection.label)}</button>`
+function stepDestination(connection, route) {
+  const name = route ? ` aria-label="${html(connection.label)} via ${html(route)}"` : "";
+  return connection.target ? `<button type="button" class="step-destination" data-navigate-step="${html(connection.target)}"${name}>${html(connection.label)}</button>`
     : `<small>${html(connection.label)}</small>`;
 }
 
@@ -7953,7 +7955,14 @@ document.addEventListener("click", event => {
   }
   const destination = target.closest("[data-navigate-step]");
   if (destination) {
-    void selectWorldNode(destination.dataset.navigateStep);
+    const id = destination.dataset.navigateStep;
+    const keyboard = event.detail === 0;
+    void selectWorldNode(id).then(selected => {
+      if (!selected || state.selection.id !== id) return;
+      if (!phoneInspector.matches) state.world.revealSelection(id);
+      if (keyboard && (document.activeElement === document.body || document.activeElement.id === "close-inspector"))
+        document.querySelector('#inspector-nav [aria-selected="true"]')?.focus({preventScroll:true});
+    });
     return;
   }
   if (target.closest("#close-inspector")) {

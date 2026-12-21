@@ -88,6 +88,19 @@ final class RailixCreatorDataFlowBrowserIT extends RailixCreatorBrowserSupport {
         assertThat(destinations.last()).hasAttribute("data-navigate-step", "archive");
         page.screenshot(new Page.ScreenshotOptions().setPath(Files.createDirectories(Path.of("target", "screenshots"))
                 .resolve("conversion-after-" + page.viewportSize().width + ".png")));
+        assertThat(destinations.last()).hasAccessibleName("Field Manipulation via Route 2");
+        assertThat(page.locator("[data-add-outcome='route-2']")).hasAccessibleName("Add Step to Route 2");
+        destinations.last().press("Enter");
+        assertThat(page.locator("#inspector-identity h2")).hasText("Field Manipulation");
+        assertThat(page.locator("#inspector-tab-inspect")).isFocused();
+        if (page.viewportSize().width > 650) {
+            awaitScene();
+            final var station = stationBounds("archive");
+            org.assertj.core.api.Assertions.assertThat(page.evaluate("""
+                    point => document.elementFromPoint(point[0], point[1])?.closest('#graph')?.id
+                    """, List.of(station.x + station.width / 2, station.y + station.height / 2))).isEqualTo("graph");
+        }
+        page.screenshot(new Page.ScreenshotOptions().setPath(Path.of("target", "screenshots", "route-keyboard-" + page.viewportSize().width + ".png")));
         for (final int index : List.of(0, 1)) {
             final var run = exampleResult("command", index);
             org.assertj.core.api.Assertions.assertThat(run.values().get("status")).isEqualTo(RailixValue.string("completed"));
