@@ -82,8 +82,8 @@ final class RailixCreatorInspectorJourneysBrowserIT extends RailixCreatorBrowser
 
     @Test
     @Tag("responsive")
+    @Tag(CHOICE_PROJECT)
     void returningToTheTabKeepsTheLoadedRadarAndItsKeyboardFocus() {
-        openProject(choiceProject());
         page.locator("#world-map").focus();
         final var overviewReads = new java.util.concurrent.atomic.AtomicInteger();
         page.onRequest(request -> {

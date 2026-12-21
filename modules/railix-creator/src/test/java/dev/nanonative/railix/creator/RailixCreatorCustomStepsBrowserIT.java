@@ -25,8 +25,8 @@ final class RailixCreatorCustomStepsBrowserIT extends RailixCreatorBrowserSuppor
     @Test
     @Tag("responsive")
     @Tag("browser-diagnostics")
+    @Tag(CHOICE_PROJECT)
     void catalogRefreshReloadsPickerObservationsWithoutSelectingAnExample() throws Exception {
-        openProject(choiceProject());
         publishCustomStep("Unused", "public static boolean flag() { return true; }");
         page.reload();
         awaitScene();
@@ -91,8 +91,8 @@ final class RailixCreatorCustomStepsBrowserIT extends RailixCreatorBrowserSuppor
     @Test
     @Tag("responsive")
     @Tag("browser-diagnostics")
+    @Tag(CHOICE_PROJECT)
     void definitionsShareFlowHistoryAndDeletionRequiresConfirmation() throws Exception {
-        openProject(choiceProject());
         // A confirmed compile already supplies its catalog; unrelated editor reads must not gate it.
         page.route("**/api/editor**", route -> {
             if (route.request().method().equals("GET")) route.fulfill(new Route.FulfillOptions()
@@ -266,8 +266,8 @@ final class RailixCreatorCustomStepsBrowserIT extends RailixCreatorBrowserSuppor
     @Test
     @Tag("responsive")
     @Tag("browser-diagnostics")
+    @Tag(CHOICE_PROJECT)
     void compiledDraftDistinguishesRestoredDefinitionsWithTheSameId() throws Exception {
-        openProject(choiceProject());
         createCustomStep("Normalize");
         openCustomStepManager();
         confirmCustomStepDeletion();
@@ -445,8 +445,8 @@ final class RailixCreatorCustomStepsBrowserIT extends RailixCreatorBrowserSuppor
     @Test
     @Tag("responsive")
     @Tag("browser-diagnostics")
+    @Tag(CHOICE_PROJECT)
     void failedCatalogRefreshOffersRetryWithoutLosingTheSearch() throws Exception {
-        openProject(choiceProject());
         final Page author = page;
         try (Page observer = context.newPage()) {
             observer.onPageError(pageErrors::add);
@@ -493,8 +493,8 @@ final class RailixCreatorCustomStepsBrowserIT extends RailixCreatorBrowserSuppor
     @ValueSource(booleans = {false, true})
     @Tag("responsive")
     @Tag("browser-diagnostics")
+    @Tag(CHOICE_PROJECT)
     void anotherOpenTabRefreshesCompiledDefinitionsBeforePlacementAndInspection(final boolean alreadyPlaced) throws Exception {
-        openProject(choiceProject());
         final Page author = page;
         try (Page observer = context.newPage()) {
             observer.onPageError(pageErrors::add);
@@ -533,8 +533,8 @@ final class RailixCreatorCustomStepsBrowserIT extends RailixCreatorBrowserSuppor
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     @Tag("browser-diagnostics")
+    @Tag(CHOICE_PROJECT)
     void aLateCatalogResponseCannotReplaceNewerDefinitions(final boolean deleteFirst) throws Exception {
-        openProject(choiceProject());
         final Page author = page;
         try (Page observer = context.newPage()) {
             observer.onPageError(pageErrors::add);
@@ -600,8 +600,8 @@ final class RailixCreatorCustomStepsBrowserIT extends RailixCreatorBrowserSuppor
     @ValueSource(booleans = {false, true})
     @Tag("responsive")
     @Tag("browser-diagnostics")
+    @Tag(CHOICE_PROJECT)
     void anotherTabDeletesASelectedDefinitionWithoutBreakingTheInspectorOrDiscardingDrafts(final boolean unsavedExample) throws Exception {
-        openProject(choiceProject());
         createCustomStep("Normalize");
         selectWorldNode("command");
         clickOverview("#add-next-step");

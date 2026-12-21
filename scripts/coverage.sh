@@ -8,20 +8,23 @@ case "${1-}" in
     --suite)
         suite=${2:?Expected java, editor, journeys or mobile}
         shift 2
+        # Run these desktop classes alongside the shorter mobile suite.
+        moved='**/RailixCreatorDataFlowBrowserIT.java,**/RailixCreatorRoutingBrowserIT.java'
         case "$suite" in
             java) exec ./mvnw "$@" clean test ;;
-            editor) exclude='**/RailixCreator*BrowserIT.java' ;;
-            journeys) exclude='**/Creator*BrowserIT.java' ;;
+            editor) set -- "$@" '-Drailix.desktop.tests=**/Creator*BrowserIT.java' ;;
+            journeys) set -- "$@" "-Dfailsafe.excludes=**/Creator*BrowserIT.java,$moved" ;;
             mobile)
                 # Build the actual launcher once. Keep the package and soak tests serial.
                 ./mvnw "$@" clean package -DskipTests
-                exec ./mvnw "$@" test-compile \
+                exec ./mvnw "$@" test-compile "-Drailix.desktop.tests=$moved" \
                     failsafe:integration-test@package-and-soak failsafe:verify@package-and-soak \
-                    failsafe:integration-test@mobile-browser failsafe:verify@mobile-browser
+                    failsafe:integration-test@mobile-browser failsafe:verify@mobile-browser \
+                    failsafe:integration-test@desktop-browser failsafe:verify@desktop-browser
                 ;;
             *) echo "Unknown suite: $suite" >&2; exit 2 ;;
         esac
-        exec ./mvnw "$@" clean test-compile "-Dfailsafe.excludes=$exclude" \
+        exec ./mvnw "$@" clean test-compile \
             failsafe:integration-test@desktop-browser failsafe:verify@desktop-browser
         ;;
     --aggregate)
