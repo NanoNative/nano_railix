@@ -51,6 +51,7 @@ const state = {
   catalog: [],
   catalogRevision: -1,
   definitions: new Map(),
+  propagatingSteps: new Set(),
   iconUrls: new Map(),
   icons: null,
   iconController: null,
@@ -166,6 +167,9 @@ boot();
 function setCatalog(catalog) {
   state.catalog = catalog.steps;
   state.definitions = new Map(catalog.steps.map(definition => [definition.id, definition]));
+  const propagates = fields => fields?.some(field => field.propagates_outcomes
+    || field.options?.some(option => propagates(option.inputs)) || propagates(field.route_inputs));
+  state.propagatingSteps = new Set(catalog.steps.filter(step => propagates(step.inputs)).map(step => step.id));
   state.catalogRevision = Number(catalog.revision);
   customSteps.refreshCompiledStatus();
 }
@@ -2643,11 +2647,16 @@ function focusDiagnosticPath(path) {
 
 function renderFieldDiagnostics(operation) {
   const retained=new Set();
+  const issues = nodeIssues(operation.id);
+  const fields = issues.length ? [...document.querySelectorAll('#inspector-content [data-setting-path]')] : [];
+  const shown=new Set();
   document.querySelectorAll('[data-value-error]').forEach(value=>value.removeAttribute('data-value-error'));
-  for(const issue of nodeIssues(operation.id)) {
-    const fields=[...document.querySelectorAll('#inspector-content [data-setting-path]')];
-    const field=fields.find(field=>field.dataset.settingPath===issue.path);
+  for(const issue of issues) {
+    const path = issue.code === "PROJECT_NESTED_INPUT_INCOMPATIBLE" && state.propagatingSteps.has(operation.use)
+      ? issue.path.replace(/\.use$/, "") : issue.path;
+    const field=fields.find(field=>field.dataset.settingPath===path);
     if(!field)continue;
+    shown.add(issue.path);
     retained.add(field);field.dataset.hasError='true';
     const hint=diagnosticHint(issue,operation);
     let message=field.querySelector(':scope > [data-field-error]');
@@ -2668,7 +2677,7 @@ function renderFieldDiagnostics(operation) {
   for(const slot of document.querySelectorAll('#inspector-content > [data-issues-owner]')) {
     for(const article of slot.querySelectorAll('article')) {
       const path=article.querySelector('[data-show-setting]')?.dataset.showSetting;
-      article.hidden=Boolean(path && [...retained].some(field=>field.dataset.settingPath===path));
+      article.hidden=Boolean(path && shown.has(path));
     }
     slot.hidden=![...slot.children].some(child=>!child.hidden);
   }
@@ -3188,18 +3197,20 @@ function nextStepControls(operation) {
   return `<section class="next-routes" aria-label="Next Steps">
     ${declared.map(outcome => {
       const connection = outcomeConnection(operation, outcome);
+      const label = outcomeLabel(operation, outcome);
       const insertable = insertionAllowed(operation, outcome);
       return `<div>
-        <span><strong>${html(outcomeLabel(operation, outcome))}</strong>${stepDestination(connection)}</span>
-        <button class="button" type="button" data-add-outcome="${html(outcome)}"
-                ${insertable ? "" : "disabled"}>Add Step</button>
+        <span><strong>${html(label)}</strong>${stepDestination(connection, label)}</span>
+        <button class="button" type="button" data-add-outcome="${html(outcome)}" aria-label="Add Step to ${html(label)}"
+                ${insertable ? "" : "disabled"}><i class="hud-symbol" data-symbol="plus" aria-hidden="true"></i>Add Step</button>
       </div>`;
     }).join("")}
   </section>`;
 }
 
-function stepDestination(connection) {
-  return connection.target ? `<button type="button" class="step-destination" data-navigate-step="${html(connection.target)}">${html(connection.label)}</button>`
+function stepDestination(connection, route) {
+  const name = route ? ` aria-label="${html(connection.label)} via ${html(route)}"` : "";
+  return connection.target ? `<button type="button" class="step-destination" data-navigate-step="${html(connection.target)}"${name}>${html(connection.label)}</button>`
     : `<small>${html(connection.label)}</small>`;
 }
 
@@ -4835,7 +4846,7 @@ function addRoute(locator, input) {
 }
 
 function nextCaseLabel(operation, prefix = "Case") {
-  const labels = new Set(Object.values(stepPresentation(operation.id).outcomes || {}));
+  const labels = new Set(authoredOutcomes(operation).map(item => outcomeLabel(operation, item.outcome)));
   for (let index = 1; ; index++) {
     const label = prefix + " " + index;
     if (!labels.has(label)) {
@@ -6670,6 +6681,7 @@ function dirty(projectChanged = true, {keepForm = false} = {}) {
     state.saveFailure = null;
   }
   if (projectChanged) {
+    if (state.selection.type === 'step') syncProgramOutputs(selectedOperation());
     if (state.selection.type === 'trigger' && state.builtProject
         && !state.builtProject.nodes.some(operation => operation.id === state.selection.id)) {
       state.revealNode = state.selection.id;
@@ -6724,11 +6736,14 @@ async function drainWrites() {
   state.writeActive = false;
   window.setTimeout(() => {
     if (state.selection.id && state.build === "Built" && !state.pendingProject && !state.writeActive && !state.editorController) {
+      const step = selectedOperation();
+      const primary = state.propagatingSteps.has(step?.use) && primaryOutcome(step);
+      const destination = primary && outcomeTarget(step, primary);
       void loadEditor(state.selection.id).then(loaded => {
         if (loaded !== "loaded") return;
         state.worldNodes = new Map(state.project.nodes.map(operation => [operation.id, operation]));
         state.worldGroups = new Map(state.creator.groups.map(group => [group.id, group]));
-        if (state.inspectorMode === "groups") render();
+        if (state.inspectorMode === "groups" || primary && destination !== outcomeTarget(step, primary)) render();
         else applyExampleCoverage();
         void requestExampleEvidence();
       });
@@ -7067,17 +7082,58 @@ function availableTriggers() {
   });
 }
 
-function outcomes(candidate) {
-  return [
-    ...(definitionFor(candidate)?.outcomes || []),
-    ...authoredOutcomes(candidate).map(item => item.outcome)
-  ];
+function outcomes(candidate, display = false) {
+  const authored = authoredOutcomes(candidate).map(item => item.outcome);
+  const declared = definitionFor(candidate)?.outcomes || [];
+  const fixed = !authored.length ? declared : display ? [...authored, ...declared] : [...declared, ...authored];
+  if (!state.propagatingSteps.has(candidate?.use)) return fixed;
+  const outputs = new Set(fixed);
+  visit(definitionFor(candidate).inputs, candidate.inputs);
+  return [...outputs];
+
+  // Follow declared inputs only. Arbitrary JSON values can also contain "use" and "inputs".
+  function visit(fields, inputs) {
+    if (!inputs) return;
+    for (const field of fields || []) {
+      const value = inputs[field.name];
+      if (!value) continue;
+      if (field.propagates_outcomes) {
+        for (const step of value) {
+          const nested = definitionOf(step.use);
+          for (const name of nested?.outcomes || []) {
+            if (name !== nested.primary_outcome) outputs.add(name);
+          }
+        }
+      } else if (field.options) {
+        const choice = item => visit(field.options.find(option => option.name === item.option)?.inputs, item.inputs);
+        if (field.type === "options") choice(value);
+        if (field.type === "candidates") value.forEach(choice);
+        if (field.type === "matcher_groups") {
+          for (const entry of value) {
+            if (field.authored_outcomes) visit(field.route_inputs, entry.inputs);
+            for (const group of field.authored_outcomes ? entry.groups : [entry]) group.forEach(choice);
+          }
+        }
+      }
+    }
+  }
 }
 
 function displayOutcomes(candidate) {
-  const authored = authoredOutcomes(candidate).map(item => item.outcome);
-  const declared = definitionFor(candidate)?.outcomes || [];
-  return authored.length ? [...authored, ...declared] : declared;
+  return outcomes(candidate, true);
+}
+
+function syncProgramOutputs(operation) {
+  if (!state.propagatingSteps.has(operation?.use)) return;
+  const outputs = new Set(outcomes(operation));
+  state.project.links = state.project.links.filter(link => {
+    if (linkNode(link) !== operation.id) return true;
+    const name = link.from.slice(operation.id.length + 1);
+    if (outputs.delete(name)) return true;
+    setOutcomeLabel(operation.id, name);
+    return false;
+  });
+  for (const name of outputs) state.project.links.push({ from: operation.id + "." + name, to: "end" });
 }
 
 function authoredOutcomes(candidate) {
@@ -7899,7 +7955,14 @@ document.addEventListener("click", event => {
   }
   const destination = target.closest("[data-navigate-step]");
   if (destination) {
-    void selectWorldNode(destination.dataset.navigateStep);
+    const id = destination.dataset.navigateStep;
+    const keyboard = event.detail === 0;
+    void selectWorldNode(id).then(selected => {
+      if (!selected || state.selection.id !== id) return;
+      if (!phoneInspector.matches) state.world.revealSelection(id);
+      if (keyboard && (document.activeElement === document.body || document.activeElement.id === "close-inspector"))
+        document.querySelector('#inspector-nav [aria-selected="true"]')?.focus({preventScroll:true});
+    });
     return;
   }
   if (target.closest("#close-inspector")) {

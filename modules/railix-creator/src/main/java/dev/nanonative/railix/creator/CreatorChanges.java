@@ -11,6 +11,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -81,13 +82,13 @@ final class CreatorChanges {
             final var metadata = CreatorEditor.apply(creator, object(command, "creator"), false);
             final Edit structure = propagateStructure(project, updated, metadata);
             final var retained = prune(structure.creator(), structure.project());
-            final var propagated = propagate(project, structure.project(), retained);
+            final var propagated = propagate(project, structure.project(), retained, catalog, command);
             final Set<String> known = new LinkedHashSet<>(keyed(array(project, "nodes"), "id").keySet());
-            known.addAll(keyed(array(propagated, "nodes"), "id").keySet());
+            known.addAll(keyed(array(propagated.project(), "nodes"), "id").keySet());
             for (final String id : object(structure.creator(), "steps").values().keySet()) {
                 if (!known.contains(id)) throw new IllegalArgumentException("Creator presentation references an unknown Step: " + id + ".");
             }
-            return new Edit(propagated, prune(retained, propagated), text(command, "node"));
+            return propagated;
         }
         final Map<String, RailixValue> nodes = keyed(array(project, "nodes"), "id");
         final Map<String, RailixValue> links = keyed(array(project, "links"), "from");
@@ -260,14 +261,22 @@ final class CreatorChanges {
         return new Edit(updated, metadata, selection);
     }
 
-    static RailixValue.ObjectValue propagate(final RailixValue.ObjectValue before, final RailixValue.ObjectValue after,
-                                             final RailixValue.ObjectValue creator) {
-        if (before.equals(after) || array(creator, "reuse").isEmpty()) return after;
+    static Edit propagate(final RailixValue.ObjectValue before, final RailixValue.ObjectValue after,
+                          final RailixValue.ObjectValue creator, final StepCatalog catalog,
+                          final RailixValue.ObjectValue command) {
+        final String selection = text(command, "node");
+        final boolean removed = object(object(command, "project"), "links").values().values().stream()
+                .anyMatch(value -> value instanceof RailixValue.NullValue
+                        || value instanceof RailixValue.ArrayValue list && list.values().isEmpty());
+        if (before.equals(after) || !removed && array(creator, "reuse").isEmpty()) return new Edit(after, creator, selection);
+        final Map<String, RailixValue> styles = new LinkedHashMap<>(object(creator, "steps").values());
         final Map<String, RailixValue> original = keyed(array(before, "nodes"), "id");
         final Map<String, RailixValue> nodes = keyed(array(after, "nodes"), "id");
         final Map<String, RailixValue> desired = new LinkedHashMap<>();
         final Map<String, Set<String>> related = counterparts(creator);
         final Map<String, RailixValue> links = keyed(array(after, "links"), "from");
+        // Preserve malformed duplicate links for the compiler to diagnose instead of collapsing them.
+        if (links.size() != array(after, "links").size()) return new Edit(after, creator, selection);
         final Map<String, RailixValue> oldLinks = keyed(array(before, "links"), "from");
         final Map<String, List<RailixValue>> oldOutgoing = outgoingIndex(oldLinks), newOutgoing = outgoingIndex(links);
         nodes.forEach((id, value) -> {
@@ -279,6 +288,35 @@ final class CreatorChanges {
         while (!pending.isEmpty()) {
             final String source = pending.removeFirst();
             final String template = templates.get(source);
+            final var previousNode = object(original.get(source));
+            final var currentNode = object(nodes.get(source));
+            final String use = text(previousNode, "use");
+            final Optional<StepDefinition> unchanged = use.equals(text(currentNode, "use")) ? catalog.find(use) : Optional.empty();
+            final Set<String> retired = new LinkedHashSet<>();
+            if (removed && unchanged.isPresent()) {
+                final var definition = unchanged.orElseThrow();
+                for (final var edge : oldOutgoing.getOrDefault(source, List.of())) {
+                    final String port = text(object(edge), "from");
+                    final String output = port.substring(source.length() + 1);
+                    if (!links.containsKey(port) && nestedOutput(definition, previousNode, output)) retired.add(output);
+                }
+                if (!retired.isEmpty()) {
+                    final String primary = source + "." + definition.primaryOutcome();
+                    final Set<String> targets = new LinkedHashSet<>();
+                    targets.add(text(object(links.get(primary)), "to"));
+                    for (final String output : retired) targets.add(text(object(oldLinks.get(source + "." + output)), "to"));
+                    targets.remove("end");
+                    if (links.containsKey(primary) && !targets.isEmpty()) reconnect(primary, targets, nodes, links);
+                    final var style = object(styles.get(source));
+                    final var labels = new LinkedHashMap<>(object(style, "outcomes").values());
+                    if (labels.keySet().removeAll(retired)) {
+                        final var updated = labels.isEmpty() ? without(style, "outcomes")
+                                : with(style, "outcomes", RailixValue.object(labels));
+                        if (updated.values().isEmpty()) styles.remove(source);
+                        else styles.put(source, updated);
+                    }
+                }
+            }
             for (final String target : related.getOrDefault(source, Set.of())) {
                 if (!nodes.containsKey(target)) continue;
                 final RailixValue existing = desired.putIfAbsent(target, desired.get(source));
@@ -296,6 +334,11 @@ final class CreatorChanges {
                     final String port = target + suffix;
                     ports.add(port);
                     if (links.containsKey(port)) continue;
+                    if (unchanged.isPresent() && !oldLinks.containsKey(template + suffix)
+                            && nestedOutput(unchanged.orElseThrow(), currentNode, suffix.substring(1))) {
+                        links.put(port, link(port, "end"));
+                        continue;
+                    }
                     final Set<String> destinations = new LinkedHashSet<>();
                     for (final RailixValue previous : oldOutgoing.getOrDefault(template, List.of())) {
                         final var old = object(previous);
@@ -313,13 +356,56 @@ final class CreatorChanges {
                     final var edge = object(previous);
                     final String port = text(edge, "from");
                     if (ports.contains(port)) continue;
-                    if (!text(edge, "to").equals("end") && !continued.contains(port))
+                    if (!text(edge, "to").equals("end") && !continued.contains(port)
+                            && !retired.contains(port.substring(target.length() + 1)))
                         throw new IllegalArgumentException("Output " + port + " is connected in another use. Reconnect it or detach before removing it.");
                     links.remove(port);
                 }
             }
         }
-        return with(with(after, "nodes", RailixValue.array(new ArrayList<>(nodes.values()))), "links", RailixValue.array(new ArrayList<>(links.values())));
+        final var project = with(with(after, "nodes", RailixValue.array(new ArrayList<>(nodes.values()))),
+                "links", RailixValue.array(new ArrayList<>(links.values())));
+        return new Edit(project, prune(with(creator, "steps", RailixValue.object(styles)), project), selection);
+    }
+
+    // The compiler combines fixed outputs, authored cases and the remaining nested outputs.
+    static boolean nestedOutput(final StepDefinition step, final RailixValue.ObjectValue node, final String name) {
+        if (step.outcomes().contains(name)) return false;
+        for (final var field : step.inputs()) {
+            if (field.input() instanceof StepDefinition.CandidatesInput cases && cases.authoredOutcomes()
+                    || field.input() instanceof StepDefinition.MatcherGroupsInput routes && routes.authoredOutcomes()) {
+                for (final var item : array(object(node, "inputs"), field.name()))
+                    if (name.equals(text(object(item), "outcome"))) return false;
+            }
+        }
+        return true;
+    }
+
+    static void reconnect(final String primary, final Set<String> targets,
+                          final Map<String, RailixValue> nodes, final Map<String, RailixValue> links) {
+        if (targets.size() == 1) {
+            links.put(primary, link(primary, targets.iterator().next()));
+            return;
+        }
+        int index = 0;
+        String id;
+        do {
+            id = identity(primary, "branch-" + ++index);
+        } while (nodes.containsKey(id));
+        final List<RailixValue> routes = new ArrayList<>();
+        final var empty = RailixValue.object(Map.of());
+        for (final String target : targets) {
+            final String outcome = "route-" + (routes.size() + 1);
+            routes.add(RailixValue.object(Map.of("outcome", RailixValue.string(outcome),
+                    "groups", RailixValue.array(List.of()), "inputs", empty)));
+            links.put(id + "." + outcome, link(id + "." + outcome, target));
+        }
+        final var selection = RailixValue.object(Map.of("option", RailixValue.string("all"), "inputs", empty));
+        final var inputs = RailixValue.object(Map.of("routes", RailixValue.array(routes), "selection", selection));
+        nodes.put(id, RailixValue.object(Map.of("id", RailixValue.string(id),
+                "use", RailixValue.string("railix.branch"), "inputs", inputs)));
+        links.put(id + ".otherwise", link(id + ".otherwise", "end"));
+        links.put(primary, link(primary, id));
     }
 
     private static Edit propagateStructure(final RailixValue.ObjectValue before, final RailixValue.ObjectValue after,
