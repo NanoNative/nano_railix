@@ -1619,6 +1619,8 @@ body[data-reduced-motion=true] *, body[data-reduced-motion=true] *::before, body
 }
 
 @container inspector (max-width: 560px) {
+  .world-ports:has(button:nth-child(3)) button { padding-inline: 4px; }
+  .world-ports:has(button:nth-child(3)) .hud-symbol { display: none; }
   .candidate-source { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
   .candidate-source-label { position: static; width: auto; height: auto; clip-path: none; font-size: 12px; font-weight: 600; margin: 0; }
   .candidate-source > section:has(> .path-button):not(:has(> .check-line)) { display: block; }

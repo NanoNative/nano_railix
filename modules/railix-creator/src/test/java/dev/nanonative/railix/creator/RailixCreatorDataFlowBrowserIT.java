@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import thirdparty.conformance.GenericContractSteps;
 import thirdparty.conformance.MatcherConformanceSteps;
 
 import java.nio.file.Files;
@@ -24,6 +25,250 @@ import java.util.Map;
 import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
 
 final class RailixCreatorDataFlowBrowserIT extends RailixCreatorBrowserSupport {
+    @ParameterizedTest
+    @ValueSource(strings = {"end", "archive"})
+    @Tag("responsive")
+    void removingAConversionConnectsItsSingleDistinctDestinationOnlyOnce(final String next) throws Exception {
+        openConversion("""
+                {"use":"text.trim","inputs":{}},{"use":"text.to-number","inputs":{}}
+                """, next);
+        selectWorldNode("convert");
+        openInspectorTab("overview");
+        assertThat(page.locator("[data-add-outcome='missing']")).isVisible();
+        assertThat(page.locator("[data-add-outcome='invalid']")).isEnabled();
+        final var archive = page.locator("[data-navigate-step='archive']");
+        assertThat(archive).hasCount(next.equals("end") ? 1 : 2);
+        if (next.equals("end")) {
+            page.screenshot(new Page.ScreenshotOptions().setPath(Files.createDirectories(Path.of("target", "screenshots"))
+                    .resolve("conversion-routes-" + page.viewportSize().width + ".png")));
+        }
+        openInspectorTab("inspect");
+        page.locator("[data-remove-nested='1']").click();
+        assertThat(page.locator("[data-remove-nested='1']")).hasCount(0);
+        assertThat(page.locator(".nested-step")).containsText("Trim");
+        waitForText("#build-state", "Running");
+        assertThat(page.locator("[data-add-outcome='invalid']")).hasCount(0);
+        assertThat(archive).hasCount(1);
+        assertThat(page.locator(".next-routes span:has([data-navigate-step='archive']) strong")).hasText("Next");
+        assertThat(page.locator(".issue-message")).hasCount(0);
+        page.reload();
+        waitForText("#build-state", "Running");
+        org.assertj.core.api.Assertions.assertThat(runResult(0)).isEqualTo(RailixValue.string("archived"));
+        org.assertj.core.api.Assertions.assertThat(runResult(1)).isEqualTo(RailixValue.string("archived"));
+        org.assertj.core.api.Assertions.assertThat(runResult(2)).isEqualTo(RailixValue.string("missing"));
+        page.locator("#editor-undo").click();
+        waitForText("#build-state", "Running");
+        selectWorldNode("convert");
+        assertThat(page.locator("[data-add-outcome='invalid']")).isVisible();
+        org.assertj.core.api.Assertions.assertThat(runResult(0))
+                .isEqualTo(next.equals("end") ? RailixValue.number(123) : RailixValue.string("archived"));
+        org.assertj.core.api.Assertions.assertThat(pageErrors).isEmpty();
+    }
+
+    @Test
+    @Tag("responsive")
+    void removingAConversionRunsBothExistingDestinationsAfterReload() throws Exception {
+        openConversion("""
+                {"use":"text.trim","inputs":{}},{"use":"text.to-number","inputs":{}}
+                """, "record");
+        selectWorldNode("convert");
+        page.locator("[data-remove-nested='1']").click();
+        assertThat(page.locator("#build-state")).hasText("Running");
+        page.reload();
+        waitForText("#build-state", "Running");
+        selectWorldNode("convert");
+        openInspectorTab("overview");
+        assertThat(page.locator("[data-add-outcome='invalid']")).hasCount(0);
+        page.locator(".next-routes").getByText("Branch").click();
+        assertThat(page.locator("#inspector-identity h2")).hasText("Branch");
+        openInspectorTab("overview");
+        final var destinations = page.locator(".next-routes [data-navigate-step]");
+        assertThat(destinations).hasCount(2);
+        assertThat(destinations.first()).hasAttribute("data-navigate-step", "record");
+        assertThat(destinations.last()).hasAttribute("data-navigate-step", "archive");
+        page.screenshot(new Page.ScreenshotOptions().setPath(Files.createDirectories(Path.of("target", "screenshots"))
+                .resolve("conversion-after-" + page.viewportSize().width + ".png")));
+        for (final int index : List.of(0, 1)) {
+            final var run = exampleResult("command", index);
+            org.assertj.core.api.Assertions.assertThat(run.values().get("status")).isEqualTo(RailixValue.string("completed"));
+            final var paths = ((RailixValue.ArrayValue) run.values().get("paths")).values();
+            org.assertj.core.api.Assertions.assertThat(paths).hasSize(2).allSatisfy(path -> {
+                final var result = (RailixValue.ObjectValue) ((RailixValue.ObjectValue) path).values().get("result");
+                org.assertj.core.api.Assertions.assertThat(result.values().get("status")).isEqualTo(RailixValue.string("succeeded"));
+            });
+            org.assertj.core.api.Assertions.assertThat(((RailixValue.ObjectValue) run.values().get("context")).values())
+                    .containsEntry("recorded", RailixValue.bool(true))
+                    .containsEntry("result", RailixValue.string("archived"));
+        }
+        org.assertj.core.api.Assertions.assertThat(((RailixValue.ObjectValue) exampleResult("command", 2).values().get("context")).values())
+                .containsEntry("result", RailixValue.string("missing")).doesNotContainKey("recorded");
+        page.locator("#editor-undo").click();
+        waitForText("#build-state", "Running");
+        org.assertj.core.api.Assertions.assertThat(runResult(0)).isEqualTo(RailixValue.number(123));
+        org.assertj.core.api.Assertions.assertThat(runResult(1)).isEqualTo(RailixValue.string("archived"));
+        org.assertj.core.api.Assertions.assertThat(pageErrors).isEmpty();
+    }
+
+    @Test
+    @Tag("responsive")
+    void removingASharedConversionKeepsEachPlacementsOwnDestinationsInOneUndo() throws Exception {
+        openConversion("""
+                {"use":"text.trim","inputs":{}},{"use":"text.to-number","inputs":{}}
+                """, "record");
+        selectWorldNode("command");
+        clickOverview("#add-next-step");
+        page.locator("#step-search").fill("convert");
+        page.locator("[data-reuse-item='convert']").click();
+        page.locator("[data-reuse-boundary='exits']").selectOption("convert.invalid");
+        page.locator("[data-apply-reuse='reuse']").click();
+        assertThat(page.locator("[data-linked-use] option")).hasCount(2);
+        final String first = page.locator("#inspector").getAttribute("data-selection");
+        final Path project = directory.resolve("project.json");
+        final String before = Files.readString(project);
+
+        openInspectorTab("inspect");
+        page.locator("[data-remove-nested='1']").click();
+        waitForText("#build-state", "Running");
+        page.reload();
+        waitForText("#build-state", "Running");
+        selectWorldNode(first);
+        openInspectorTab("overview");
+        assertThat(page.locator("[data-add-outcome='invalid']")).hasCount(0);
+        page.locator("[data-navigate-step='convert']").click();
+        assertThat(page.locator("#inspector")).hasAttribute("data-selection", "convert");
+        openInspectorTab("overview");
+        assertThat(page.locator("[data-add-outcome='invalid']")).hasCount(0);
+        assertThat(page.locator(".next-routes").getByText("Branch")).isVisible();
+        final var run = exampleResult("command", 1);
+        org.assertj.core.api.Assertions.assertThat(((RailixValue.ObjectValue) run.values().get("context")).values())
+                .containsEntry("recorded", RailixValue.bool(true))
+                .containsEntry("result", RailixValue.string("archived"));
+        final String after = Files.readString(project);
+        page.waitForResponse(response -> response.url().endsWith("/api/editor") && response.request().method().equals("POST"),
+                () -> page.locator("#editor-undo").click());
+        waitForText("#build-state", "Running");
+        org.assertj.core.api.Assertions.assertThat(Files.readString(project)).isEqualTo(before);
+        org.assertj.core.api.Assertions.assertThat(runResult(0)).isEqualTo(RailixValue.number(123));
+        page.waitForResponse(response -> response.url().endsWith("/api/editor") && response.request().method().equals("POST"),
+                () -> page.locator("#editor-redo").click());
+        waitForText("#build-state", "Running");
+        org.assertj.core.api.Assertions.assertThat(Files.readString(project)).isEqualTo(after);
+        selectWorldNode(first);
+        chooseVisibleExample("command:0");
+        fillStepSearch("#operations-search", "to number");
+        page.locator("[data-add-nested='text.to-number']").click();
+        waitForText("#build-state", "Running");
+        selectWorldNode("convert");
+        openInspectorTab("overview");
+        assertThat(page.locator(".next-routes span:has(strong:text-is('Invalid')) small")).hasText("End");
+        org.assertj.core.api.Assertions.assertThat(pageErrors).isEmpty();
+    }
+
+    @Test
+    @Tag("responsive")
+    void removingAnIntermediateStepKeepsTheNextStepEditableEvenWhenTypesNoLongerMatch() throws Exception {
+        openConversion("""
+                {"use":"text.trim","inputs":{}},{"use":"text.length","inputs":{}},
+                {"use":"number.to-text","inputs":{}},{"use":"text.to-number","inputs":{}}
+                """);
+        org.assertj.core.api.Assertions.assertThat(runResult(0)).isEqualTo(RailixValue.number(3));
+        selectWorldNode("convert");
+        page.locator("[data-remove-nested='1']").click();
+        waitForText("#build-state", "Not built");
+        assertThat(page.locator(".nested-step").nth(1).locator("[data-field-error]")).isVisible();
+        page.locator("[data-remove-nested='1']").click();
+        waitForText("#build-state", "Running");
+        assertThat(page.locator(".nested-step")).hasCount(2);
+        assertThat(page.locator("[data-navigate-step='archive']")).isVisible();
+        org.assertj.core.api.Assertions.assertThat(runResult(0)).isEqualTo(RailixValue.number(123));
+        org.assertj.core.api.Assertions.assertThat(runResult(1)).isEqualTo(RailixValue.string("archived"));
+        org.assertj.core.api.Assertions.assertThat(pageErrors).isEmpty();
+    }
+
+    @Test
+    @Tag("responsive")
+    void nestedConversionsShareOneRouteUntilTheLastUseIsRemoved() throws Exception {
+        openConversion("""
+                {"use":"text.to-number","inputs":{}},{"use":"number.to-text","inputs":{}},
+                {"use":"text.to-number","inputs":{}}
+                """);
+        selectWorldNode("convert");
+        final var invalid = page.locator("[data-add-outcome='invalid']");
+        assertThat(invalid).hasCount(1);
+        page.locator("[data-remove-nested='2']").click();
+        waitForText("#build-state", "Running");
+        assertThat(invalid).hasCount(1);
+        assertThat(page.locator("[data-navigate-step='archive']")).isVisible();
+        selectWorldNode("archive");
+        deleteAcceptedStep();
+        selectWorldNode("convert");
+        page.locator("[data-remove-nested='1']").click();
+        waitForText("#build-state", "Running");
+        page.locator("[data-remove-nested='0']").click();
+        waitForText("#build-state", "Running");
+        assertThat(invalid).hasCount(0);
+        chooseVisibleExample("command:0");
+        fillStepSearch("#operations-search", "to number");
+        page.locator("[data-add-nested='text.to-number']").click();
+        waitForText("#build-state", "Running");
+        page.reload();
+        waitForText("#build-state", "Running");
+        selectWorldNode("convert");
+        assertThat(invalid).hasCount(1);
+        assertThat(invalid).isEnabled();
+        invalid.click();
+        page.locator("#step-search").fill("lowercase");
+        page.locator("[data-add-step='text.lowercase']").click();
+        waitForText("#build-state", "Running");
+        openInspectorTab("inspect");
+        chooseCustomPathFor("target", "result");
+        waitForText("#build-state", "Running");
+        page.reload();
+        waitForText("#build-state", "Running");
+        org.assertj.core.api.Assertions.assertThat(runResult(0)).isEqualTo(RailixValue.number(123));
+        org.assertj.core.api.Assertions.assertThat(runResult(1)).isEqualTo(RailixValue.string("abc"));
+        org.assertj.core.api.Assertions.assertThat(runResult(2)).isEqualTo(RailixValue.string("missing"));
+        org.assertj.core.api.Assertions.assertThat(pageErrors).isEmpty();
+    }
+
+    void openConversion(final String operations) throws Exception {
+        openConversion(operations, "end");
+    }
+
+    void openConversion(final String operations, final String next) throws Exception {
+        final boolean recordNumbers = next.equals("record");
+        creator.close();
+        final var definition = StepDefinition.named("acme.convert", "1")
+                .input("source", StepDefinition.Input.path(StepDefinition.PathAccess.READ))
+                .input("field", StepDefinition.Input.path(StepDefinition.PathAccess.WRITE))
+                .input("operations", StepDefinition.Input.steps(StepDefinition.ValueSource.from("source")
+                        .onMissing("missing")).propagateOutcomes())
+                .implementation(GenericContractSteps.Operation.class);
+        GeneratedApplicationFixture.installedCatalog(directory, List.of(definition), GenericContractSteps.Operation.class);
+        creator = CreatorServer.start(0, directory.resolve("project.json"), directory.resolve("railix-home"));
+        page.navigate(creator.baseUri().toString());
+        openProject("""
+                {"format":1,"id":"invoice-code","nodes":[
+                  {"id":"app","use":"railix.app","inputs":{}},
+                  {"id":"command","use":"railix.trigger.cli","inputs":{},"examples":[
+                    {"name":"valid","payload":["123"]},{"name":"invalid","payload":["ABC"]},{"name":"missing","payload":[]}]},
+                  {"id":"convert","use":"acme.convert","inputs":{
+                    "source":["context","payload","arguments",0],"field":["context","result"],
+                    "operations":[%s]}},%s
+                  {"id":"absent","use":"railix.field-manipulation","inputs":{"field":["context","result"],
+                    "value":[{"option":"literal","inputs":{"literal":"missing"}}]}},
+                  {"id":"archive","use":"railix.field-manipulation","inputs":{"field":["context","result"],
+                    "value":[{"option":"literal","inputs":{"literal":"archived"}}]}}
+                ],"links":[{"from":"app.start","to":"command"},{"from":"command.next","to":"convert"},
+                  {"from":"convert.next","to":"%s"},%s
+                  {"from":"convert.missing","to":"absent"},{"from":"convert.invalid","to":"archive"},
+                  {"from":"absent.next","to":"end"},{"from":"archive.next","to":"end"}]}
+                """.formatted(operations, recordNumbers ? """
+                  {"id":"record","use":"railix.field-manipulation","inputs":{"field":["context","recorded"],
+                    "value":[{"option":"literal","inputs":{"literal":true}}]}},
+                """ : "", next, recordNumbers ? "{\"from\":\"record.next\",\"to\":\"end\"}," : ""));
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     @Tag("responsive")
@@ -585,16 +830,20 @@ final class RailixCreatorDataFlowBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     RailixValue.ObjectValue caseContext(final int index) {
-        selectWorldNode("http");
-        chooseVisibleExample("http:" + index);
+        final var result = exampleResult("http", index);
+        org.assertj.core.api.Assertions.assertThat(result.values().get("status")).isEqualTo(RailixValue.string("succeeded"));
+        return (RailixValue.ObjectValue) result.values().get("context");
+    }
+
+    RailixValue.ObjectValue exampleResult(final String trigger, final int index) {
+        selectWorldNode(trigger);
+        chooseVisibleExample(trigger + ":" + index);
         final String name = page.locator("#visible-example option:checked").textContent().substring(2);
         openInspectorTab("inspect");
         assertThat(page.locator(".run-result")).containsText("\"example\": \"" + name + "\"");
         assertThat(page.locator(".run-result")).containsText("\"context\"");
-        final var result = (RailixValue.ObjectValue) ((RailixJson.Parsed) RailixJson.parse(
+        return (RailixValue.ObjectValue) ((RailixJson.Parsed) RailixJson.parse(
                 page.locator(".run-result").textContent())).value();
-        org.assertj.core.api.Assertions.assertThat(result.values().get("status")).isEqualTo(RailixValue.string("succeeded"));
-        return (RailixValue.ObjectValue) result.values().get("context");
     }
 
     static String routedRequests(final String secondBody) {

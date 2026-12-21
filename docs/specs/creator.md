@@ -580,6 +580,13 @@ Step's primary outcome. Additional outcomes initially end the flow. Deleting a l
 reconnects its predecessor to its primary successor; deletion is blocked while a secondary
 outcome still has a connected branch. Other branches and stable Step IDs remain unchanged.
 
+With `propagateOutcomes()`, nested Steps share one connector per non-primary outcome.
+For example, removing the last To Number drops Invalid. Each linked placement keeps its
+own destinations. Ignore End and duplicates. Connect a single destination directly or use
+Branch All with the previous primary destination first. Former error handlers can now run
+on every normal completion. Undo restores all placements together. A newly added output
+starts at End.
+
 New Step compatibility and automatic input mappings use recorded Example values at the insertion
 point, independently of the Example selected for preview. After a catalog refresh or rebuild,
 Creator reloads current observations as needed; clearing preview selection does not require choosing
