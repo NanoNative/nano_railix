@@ -163,6 +163,43 @@ final class PrimitiveGeneratedApplications implements AutoCloseable {
         return application;
     }
 
+    record Transformation(String step, String settings, String input, String expected) { }
+
+    static List<Transformation> transformations() {
+        final String filename = """
+                {"from":{"option":"after","inputs":{"text":"/","occurrence":2}},
+                 "to":{"option":"before","inputs":{"text":"."}}}
+                """;
+        final String inside = """
+                {"from":{"option":"position","inputs":{"index":1}},"to":{"option":"position","inputs":{"index":-1}}}
+                """;
+        return List.of(
+                new Transformation("text.substring", filename, "\"shop.example/invoices/INV-42.pdf\"", "\"INV-42\""),
+                new Transformation("text.substring", filename, "\"invoices/INV-42.pdf\"", "\"kept\""),
+                new Transformation("text.substring", filename, "\"a/b/c\"", "\"kept\""),
+                new Transformation("text.substring", filename, "\"a/b/.pdf\"", "\"\""),
+                new Transformation("text.substring", inside, "\"a\\ud83d\\ude80b\"", "\"\\ud83d\\ude80\""),
+                new Transformation("text.substring", inside, "\"a\"", "\"kept\""),
+                new Transformation("text.substring", inside, "\"\"", "\"kept\""),
+                new Transformation("text.substring", """
+                        {"from":{"option":"after","inputs":{"text":"::","occurrence":-2}},
+                         "to":{"option":"before","inputs":{"text":"::","occurrence":-1}}}
+                        """, "\"x::y::z::last\"", "\"z\""),
+                new Transformation("text.substring", """
+                        {"to":{"option":"before","inputs":{"text":"aa","occurrence":-1}}}
+                        """, "\"aaa\"", "\"a\""),
+                new Transformation("text.substring", """
+                        {"to":{"option":"before","inputs":{"text":"-","occurrence":2}}}
+                        """, "\"a-b-c\"", "\"a-b\""),
+                new Transformation("text.substring", """
+                        {"from":{"option":"position","inputs":{"index":-2147483648}},"fallback":"missing"}
+                        """, "\"abc\"", "\"missing\""),
+                new Transformation("text.substring", """
+                        {"from":{"option":"after","inputs":{"text":"/","occurrence":-2147483648}},"fallback":""}
+                        """, "\"a/b\"", "\"\"")
+        );
+    }
+
     private static List<Scenario> scenarios() {
         final Map<String, Scenario> scenarios = new LinkedHashMap<>();
         PrimitiveSteps.definitions().forEach(definition -> add(
@@ -195,6 +232,9 @@ final class PrimitiveGeneratedApplications implements AutoCloseable {
         ).forEach(primitives -> add(scenarios, Mode.RESULT, primitives, "", DEFAULT_CONFIG));
 
         textScenarios(scenarios);
+        for (final Transformation test : transformations()) {
+            add(scenarios, Mode.PRESERVE_TARGET, List.of(test.step()), test.step(), test.settings());
+        }
         numberScenarios(scenarios);
         valueScenarios(scenarios);
         collectionScenarios(scenarios);

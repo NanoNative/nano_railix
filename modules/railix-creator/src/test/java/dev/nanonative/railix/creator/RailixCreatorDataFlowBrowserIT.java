@@ -385,6 +385,63 @@ final class RailixCreatorDataFlowBrowserIT extends RailixCreatorBrowserSupport {
 
     @Test
     @Tag("responsive")
+    void selectingExampleTextComparesRulesBeforeApplyingOneUndoableStep() throws Exception {
+        openProject("""
+                {"format":1,"id":"invoice-name","nodes":[
+                  {"id":"app","use":"railix.app","inputs":{}},
+                  {"id":"command","use":"railix.trigger.cli","inputs":{},"examples":[
+                    {"name":"PDF","payload":["shop/invoices/INV-42.pdf"]},
+                    {"name":"CSV","payload":["uk/invoices/INV-7.csv"]},
+                    {"name":"No extension","payload":["fr/invoices/INV-9"]}]},
+                  {"id":"result","use":"railix.field-manipulation","inputs":{"field":["context","result"],
+                    "value":[{"option":"field","inputs":{"source":["context","payload","arguments",0]}}],"steps":[]}}
+                ],"links":[{"from":"app.start","to":"command"},{"from":"command.next","to":"result"},
+                  {"from":"result.next","to":"end"}]}
+                """);
+        selectWorldNode("result");
+        chooseVisibleExample("command:0");
+        final var value = page.locator("#preview-source textarea");
+        assertThat(value).isVisible();
+        final String before = Files.readString(directory.resolve("project.json"));
+        value.focus();
+        value.press("Home");
+        for (int i = 0; i < 15; i++) value.press("ArrowRight");
+        value.press("Shift+ArrowRight");
+        assertThat(page.locator(".range-rules")).isVisible();
+        value.press("Escape");
+        assertThat(page.locator(".range-rules")).hasCount(0);
+        value.press("Home");
+        for (int i = 0; i < 15; i++) value.press("ArrowRight");
+        for (int i = 0; i < 6; i++) value.press("Shift+ArrowRight");
+        final var rules = page.locator(".range-rules");
+        assertThat(rules).containsText("INV-42");
+        assertThat(rules).containsText("INV-7");
+        assertThat(rules).containsText("invalid");
+        assertThat(rules).containsText("2 of 3");
+        org.assertj.core.api.Assertions.assertThat(Files.readString(directory.resolve("project.json"))).isEqualTo(before);
+        rules.scrollIntoViewIfNeeded();
+        page.screenshot(new Page.ScreenshotOptions().setPath(Files.createDirectories(Path.of("target", "screenshots"))
+                .resolve("substring-rules-" + page.viewportSize().width + ".png")));
+        rules.locator("[data-range-rule='markers']").click();
+        waitForText("#build-state", "Running");
+        assertThat(page.locator("[data-preview-stage='0']")).hasText("\"INV-42\"");
+        page.locator(".nested-step").scrollIntoViewIfNeeded();
+        page.screenshot(new Page.ScreenshotOptions().setPath(Path.of("target", "screenshots")
+                .resolve("substring-settings-" + page.viewportSize().width + ".png")));
+        page.locator("#editor-undo").click();
+        waitForText("#build-state", "Running");
+        assertThat(page.locator(".nested-step")).hasCount(0);
+        page.locator("#editor-redo").click();
+        waitForText("#build-state", "Running");
+        page.reload();
+        waitForText("#build-state", "Running");
+        org.assertj.core.api.Assertions.assertThat(runResult(1)).isEqualTo(RailixValue.string("INV-7"));
+        org.assertj.core.api.Assertions.assertThat(runResult(2)).isEqualTo(RailixValue.nullValue());
+        org.assertj.core.api.Assertions.assertThat(pageErrors).isEmpty();
+    }
+
+    @Test
+    @Tag("responsive")
     void invalidConversionCanUseZeroWithoutLosingItsRoute() throws Exception {
         openConversion("""
                 {"use":"text.to-number","inputs":{}}
@@ -413,6 +470,31 @@ final class RailixCreatorDataFlowBrowserIT extends RailixCreatorBrowserSupport {
         fallback.uncheck();
         waitForText("#build-state", "Running");
         org.assertj.core.api.Assertions.assertThat(runResult(1)).isEqualTo(RailixValue.string("archived"));
+        org.assertj.core.api.Assertions.assertThat(pageErrors).isEmpty();
+    }
+
+    @Test
+    void installedRangeUsesItsOwnNamesOnTheLastTransformation() throws Exception {
+        creator.close();
+        GeneratedApplicationFixture.installedCatalog(directory, GenericContractSteps.Mask.class,
+                GenericContractSteps.Mask.definitions(), GenericContractSteps.Mask.class);
+        creator = CreatorServer.start(0, directory.resolve("project.json"), directory.resolve("railix-home"));
+        page.navigate(creator.baseUri().toString());
+        preparePrimitiveSearch("{\"payload\":{\"value\":\"A-123-Z\"}}", "lowercase");
+        page.locator("#steps-options [data-add-nested='text.lowercase']").click();
+        waitForText("#build-state", "Running");
+        final var value = page.locator("[data-preview-stage='0'] textarea");
+        value.focus();
+        value.press("Home");
+        for (int i = 0; i < 3; i++) value.press("ArrowRight");
+        for (int i = 0; i < 3; i++) value.press("Shift+ArrowRight");
+        final var rules = page.locator(".range-rules");
+        rules.locator("select").selectOption(new com.microsoft.playwright.options.SelectOption().setLabel("Mask"));
+        rules.locator("[data-range-rule='positions']").click();
+        waitForText("#build-state", "Running");
+        assertThat(page.locator("#steps-1-left-option")).hasValue("position");
+        assertThat(page.locator("#steps-1-right-option")).hasValue("position");
+        org.assertj.core.api.Assertions.assertThat(runResult()).isEqualTo(RailixValue.string("a-***-z"));
         org.assertj.core.api.Assertions.assertThat(pageErrors).isEmpty();
     }
 

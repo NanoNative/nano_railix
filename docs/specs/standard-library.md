@@ -105,6 +105,7 @@ their base letter. Casing uses locale-independent Unicode code point mappings.
 | Done | `text.kebab-case` | T | STRING -> STRING | none | `HTTPServer ID` becomes `http-server-id` |
 | Done | `text.is-blank` | T | STRING -> BOOLEAN | none | Empty or all Java whitespace |
 | Done | `text.remove-prefix` | T | STRING -> STRING | `prefix:STRING`, default `""` | Remove one exact prefix if present |
+| Done | `text.substring` | F | STRING -> STRING | `from`, `to`, optional `fallback:STRING` | Include the start and exclude the end. Missing or reversed bounds use the fallback or return `invalid`. Equal bounds return empty text. |
 | Done | `text.remove-suffix` | T | STRING -> STRING | `suffix:STRING`, default `""` | Remove one exact suffix if present |
 | Done | `text.normalize-space` | T | STRING -> STRING | none | use `Character.isWhitespace`; strip outer whitespace; collapse each internal whitespace run to one ASCII space |
 | Done | `text.normalize-nfc` | T | STRING -> STRING | none | Unicode NFC; already-normalized text is unchanged |
@@ -373,6 +374,14 @@ and compiled nested programs. Constructors are never a Step startup hook.
 Additional `.outcome(...)` calls declare explicit non-primary results such as `invalid` or `empty`.
 Optional `.displayName(...)` and `.searchTerms(...)` values affect only Creator presentation and
 search; compiler and runtime behavior remains entirely in the functional contract.
+
+Add `.textRange("left", "right")` to let users select text in an Example. Creator shows
+the selected ranges across recorded inputs before adding the Step. Only the chosen options
+enter the project. Resolve them with `configuration.textRange("left", "right", text)`.
+Open bounds mean start and end. Positions count Unicode code points from 0, or backwards
+from -1. Literal markers count non-overlapping matches from 1, or from the right with -1.
+The end search begins at the resolved start. For `shop.example/invoices/INV-42.pdf`,
+after the second `/` and before the next `.` selects `INV-42`.
 
 The catalog above owns supported unary behavior; ADR 0021 records the rationale. Immutable locked Step bundles are implemented; repository acquisition and
 the reusable Step template remain roadmap Item 4.

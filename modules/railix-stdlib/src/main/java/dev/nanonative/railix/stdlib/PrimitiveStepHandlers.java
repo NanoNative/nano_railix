@@ -141,6 +141,17 @@ public final class PrimitiveStepHandlers {
         }
     }
 
+    /** Extracts a half-open range from the original text without splitting it into pieces. */
+    public static final class Substring {
+        /** Returns the selected text, including an empty selection, or the fallback or invalid for missing bounds. */
+        public static StepResult process(final StepInput configuration, final StepInput input) {
+            final String source = input.string("value");
+            return configuration.textRange("from", "to", source)
+                    .map(range -> value(RailixValue.string(source.substring(range.start(), range.end()))))
+                    .orElseGet(() -> invalid(input));
+        }
+    }
+
     public static final class TextToBoolean {
         /** Accepts exact JSON boolean literals, otherwise uses the fallback or returns invalid. */
         public static StepResult process(final StepInput configuration, final StepInput input) {

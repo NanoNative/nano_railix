@@ -1,6 +1,7 @@
 package dev.nanonative.railix.stdlib;
 
 import dev.nanonative.railix.core.step.StepDefinition;
+import dev.nanonative.railix.core.step.StepDefinition.Input;
 import dev.nanonative.railix.core.value.RailixData;
 import dev.nanonative.railix.core.value.RailixValue;
 import dev.nanonative.railix.core.value.ValueRefinement;
@@ -52,6 +53,13 @@ public final class PrimitiveSteps {
                         PrimitiveStepHandlers.RemovePrefix.class),
                 textOperation("text.remove-suffix", "suffix", ValueShape.STRING,
                         PrimitiveStepHandlers.RemoveSuffix.class),
+                StepDefinition.named("text.substring", "1")
+                        .transform(ValueShape.STRING, ValueShape.STRING)
+                        .searchTerms("extract", "between", "slice")
+                        .textRange("from", "to")
+                        .input("fallback", Input.json(ValueShape.STRING).optional())
+                        .outcome("invalid")
+                        .implementation(PrimitiveStepHandlers.Substring.class),
                 conversion("text.to-number", ValueShape.STRING, ValueShape.NUMBER,
                         PrimitiveStepHandlers.TextToNumber.class),
                 conversion("text.to-boolean", ValueShape.STRING, ValueShape.BOOLEAN,
