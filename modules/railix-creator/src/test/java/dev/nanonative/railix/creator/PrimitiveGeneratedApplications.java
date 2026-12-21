@@ -182,6 +182,7 @@ final class PrimitiveGeneratedApplications implements AutoCloseable {
                 List.of("text.is-empty", "boolean.not"),
                 List.of("number.ceil", "number.negate", "number.abs", "number.round", "number.sign"),
                 List.of("list.is-empty", "boolean.not"),
+                List.of("object.keys", "list.size"),
                 List.of("boolean.to-text", "text.uppercase"),
                 List.of("boolean.to-number", "number.negate"),
                 List.of("list.reverse", "list.reverse"),
@@ -210,7 +211,13 @@ final class PrimitiveGeneratedApplications implements AutoCloseable {
 
         boundaryScenarios(scenarios, "text.starts-with", "prefix", List.of("", "Nano", "Other", "nano", "7", "Railix"));
         boundaryScenarios(scenarios, "text.ends-with", "suffix", List.of("", "Railix", "Other", "railix", "7"));
-        add(scenarios, Mode.PRESERVE_SOURCE, List.of("text.to-number"), "", DEFAULT_CONFIG);
+        add(scenarios, Mode.RESULT, List.of("text.remove-prefix"), "text.remove-prefix", text("prefix", "INV-"));
+        add(scenarios, Mode.RESULT, List.of("text.remove-suffix"), "text.remove-suffix", text("suffix", ".json"));
+        for (final String id : List.of("text.to-number", "text.to-boolean", "number.to-boolean")) {
+            add(scenarios, Mode.PRESERVE_SOURCE, List.of(id), "", DEFAULT_CONFIG);
+            add(scenarios, Mode.RESULT, List.of(id), id, id.equals("text.to-number")
+                    ? "{\"fallback\":0}" : "{\"fallback\":false}");
+        }
         add(scenarios, Mode.PRESERVE_SOURCE, List.of("text.to-number", "number.floor"), "", DEFAULT_CONFIG);
     }
 

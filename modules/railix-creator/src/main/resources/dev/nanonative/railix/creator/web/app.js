@@ -3889,8 +3889,13 @@ function programEditor(operation, input, locator, steps, scopeInputs, scopeBase)
     </div></details>`;
 }
 
+function additionalOutcomes(definition) {
+  return (definition?.outcomes || []).filter(name => name !== definition.primary_outcome);
+}
+
 function nestedStep(operation, input, locator, step, index, size) {
   const definition = definitionOf(step.use);
+  const outcomes = additionalOutcomes(definition).map(inputLabel);
   const previewInput = programPath(locator);
   const comparison = input.program_role === 'predicate' && size === 1;
   const choices = comparison ? matcherDefinitions(input.program_shape) : [];
@@ -3900,7 +3905,8 @@ function nestedStep(operation, input, locator, step, index, size) {
         ${comparison ? `<select aria-label="Comparison" data-replace-comparison="${locatorToken(locator)}">
           ${choices.some(item => item.id === step.use) ? '' : `<option value="${html(step.use)}">${html(stepName(definition))}</option>`}
           ${choices.map(item => `<option value="${html(item.id)}" ${item.id === step.use ? 'selected' : ''}>${html(stepName(item))}</option>`).join('')}
-        </select>` : `<span>${html(stepName(definition))}</span>`}
+        </select>` : `<span>${html(stepName(definition))}${outcomes.length
+          ? ` <small>May return ${html(outcomes.join(", "))}</small>` : ""}</span>`}
         <span data-preview-input="${html(previewInput)}" data-preview-slot="${index}">${
           previewStage(operation, previewInput, index)
         }</span>
@@ -3945,6 +3951,7 @@ function nestedOptions(operation, input, locator, scopeInputs, scopeBase) {
   return options
     .map(definition => {
       const role = definition.returns[0]?.shape === "boolean" ? "Matcher" : "Transform";
+      const outcomes = additionalOutcomes(definition).map(inputLabel);
       return `
       <button type="button" class="catalog-option compact-option program-option"
               data-add-nested="${html(definition.id)}" data-program-locator="${locatorToken(locator)}"
@@ -3953,7 +3960,7 @@ function nestedOptions(operation, input, locator, scopeInputs, scopeBase) {
         ${predicate ? `<span class="program-role">${role}</span>` : ""}
         <span class="program-shape">${html(definition.receives[0]?.shape || "any")} to ${html(
           definition.returns[0]?.shape || "any"
-        )}</span>
+        )}${outcomes.length ? " or " + html(outcomes.join(" or ")) : ""}</span>
         <small>${html(definition.id)}${definition.search_terms?.length
           ? ` · ${html(definition.search_terms.join(", "))}` : ""}</small>
       </button>`;
@@ -6669,9 +6676,11 @@ function previewStage(operation, input, index) {
   if (!stage) {
     return "";
   }
-  const value = Object.hasOwn(stage, "value") ? previewValue(stage.value) : stage.status;
+  const hasValue = Object.hasOwn(stage, "value");
   return `<output data-preview-stage="${index}" data-preview-invocation="${html(stage.invocation)}"
-                  data-preview-status="${html(stage.status)}">${html(value)}</output>`;
+                  data-preview-status="${html(stage.status)}" ${hasValue ? "" : "data-no-value"}>${
+    html(hasValue ? previewValue(stage.value) : stage.status)
+  }</output>`;
 }
 
 function previewValue(value) {
@@ -7119,10 +7128,7 @@ function outcomes(candidate, display = false) {
       if (!value) continue;
       if (field.propagates_outcomes) {
         for (const step of value) {
-          const nested = definitionOf(step.use);
-          for (const name of nested?.outcomes || []) {
-            if (name !== nested.primary_outcome) outputs.add(name);
-          }
+          for (const name of additionalOutcomes(definitionOf(step.use))) outputs.add(name);
         }
       } else if (field.options) {
         const choice = item => visit(field.options.find(option => option.name === item.option)?.inputs, item.inputs);

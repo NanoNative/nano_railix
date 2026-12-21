@@ -44,6 +44,34 @@ public final class PrimitiveStepHandlers {
         }
     }
 
+    public static final class CamelCase {
+        /** Formats the input value in camel case. */
+        public static StepResult process(final StepInput configuration, final StepInput input) {
+            return identifier(input, "", false);
+        }
+    }
+
+    public static final class PascalCase {
+        /** Formats the input value in pascal case. */
+        public static StepResult process(final StepInput configuration, final StepInput input) {
+            return identifier(input, "", true);
+        }
+    }
+
+    public static final class SnakeCase {
+        /** Formats the input value in snake case. */
+        public static StepResult process(final StepInput configuration, final StepInput input) {
+            return identifier(input, "_", false);
+        }
+    }
+
+    public static final class KebabCase {
+        /** Formats the input value in kebab case. */
+        public static StepResult process(final StepInput configuration, final StepInput input) {
+            return identifier(input, "-", false);
+        }
+    }
+
     public static final class NormalizeSpace {
         public static StepResult process(final StepInput configuration, final StepInput input) {
             return unary(input, value -> RailixValue.string(normalizeSpace(text(value))));
@@ -68,6 +96,33 @@ public final class PrimitiveStepHandlers {
         }
     }
 
+    public static final class TextIsBlank {
+        /** Tests whether the value is empty or consists entirely of Java whitespace. */
+        public static StepResult process(final StepInput configuration, final StepInput input) {
+            return value(RailixValue.bool(text(input.value("value")).isBlank()));
+        }
+    }
+
+    public static final class RemovePrefix {
+        /** Removes a matching literal prefix once. */
+        public static StepResult process(final StepInput configuration, final StepInput input) {
+            final String source = text(input.value("value"));
+            final String prefix = text(input.value("prefix"));
+            return value(RailixValue.string(source.startsWith(prefix)
+                    ? source.substring(prefix.length()) : source));
+        }
+    }
+
+    public static final class RemoveSuffix {
+        /** Removes a matching literal suffix once. */
+        public static StepResult process(final StepInput configuration, final StepInput input) {
+            final String source = text(input.value("value"));
+            final String suffix = text(input.value("suffix"));
+            return value(RailixValue.string(source.endsWith(suffix)
+                    ? source.substring(0, source.length() - suffix.length()) : source));
+        }
+    }
+
     public static final class Contains {
         public static StepResult process(final StepInput configuration, final StepInput input) {
             return predicate(input, text(input.value("value")).contains(text(input.value("needle"))));
@@ -86,6 +141,34 @@ public final class PrimitiveStepHandlers {
         }
     }
 
+    public static final class TextToBoolean {
+        /** Accepts exact JSON boolean literals, otherwise uses the fallback or returns invalid. */
+        public static StepResult process(final StepInput configuration, final StepInput input) {
+            return switch (text(input.value("value"))) {
+                case "true" -> value(RailixValue.bool(true));
+                case "false" -> value(RailixValue.bool(false));
+                default -> invalid(input);
+            };
+        }
+    }
+
+    public static final class NumberToBoolean {
+        /** Accepts zero and one, otherwise uses the fallback or returns invalid. */
+        public static StepResult process(final StepInput configuration, final StepInput input) {
+            final BigDecimal source = number(input.value("value"));
+            if (source.signum() == 0) return value(RailixValue.bool(false));
+            if (source.compareTo(BigDecimal.ONE) == 0) return value(RailixValue.bool(true));
+            return invalid(input);
+        }
+    }
+
+    public static final class NumberIsInteger {
+        /** Tests for a whole number without rounding to floating point. */
+        public static StepResult process(final StepInput configuration, final StepInput input) {
+            return value(RailixValue.bool(number(input.value("value")).stripTrailingZeros().scale() <= 0));
+        }
+    }
+
     public static final class TextToNumber {
         public static StepResult process(final StepInput configuration, final StepInput input) {
             final String source = text(input.value("value"));
@@ -93,7 +176,7 @@ public final class PrimitiveStepHandlers {
                     || source.charAt(source.length() - 1) < '0'
                     || source.charAt(source.length() - 1) > '9'
                     || source.charAt(0) != '-' && (source.charAt(0) < '0' || source.charAt(0) > '9')) {
-                return StepResult.outcome("invalid");
+                return invalid(input);
             }
             final RailixData.Result parsed = RailixData.normalize(
                     RailixData.Format.JSON,
@@ -101,8 +184,7 @@ public final class PrimitiveStepHandlers {
             );
             return parsed instanceof RailixData.Normalized normalized
                     && normalized.value() instanceof RailixValue.NumberValue number
-                    ? StepResult.outcome("ok").output("value", number)
-                    : StepResult.outcome("invalid");
+                    ? value(number) : invalid(input);
         }
     }
 
@@ -183,6 +265,25 @@ public final class PrimitiveStepHandlers {
     public static final class ListIsEmpty {
         public static StepResult process(final StepInput configuration, final StepInput input) {
             return unary(input, value -> RailixValue.bool(((RailixValue.ArrayValue) value).values().isEmpty()));
+        }
+    }
+
+    public static final class RemoveNulls {
+        /** Drops only top-level nulls and preserves list order. */
+        public static StepResult process(final StepInput configuration, final StepInput input) {
+            final var source = (RailixValue.ArrayValue) input.value("value");
+            if (!source.values().contains(RailixValue.nullValue())) return value(source);
+            return value(RailixValue.array(source.values().stream()
+                    .filter(item -> !(item instanceof RailixValue.NullValue)).toList()));
+        }
+    }
+
+    public static final class ObjectKeys {
+        /** Lists keys in canonical JSON order. */
+        public static StepResult process(final StepInput configuration, final StepInput input) {
+            final var source = (RailixValue.ObjectValue) input.value("value");
+            return value(RailixValue.array(source.values().keySet().stream()
+                    .sorted().<RailixValue>map(RailixValue::string).toList()));
         }
     }
 
@@ -315,6 +416,40 @@ public final class PrimitiveStepHandlers {
         public static StepResult process(final StepInput configuration, final StepInput input) {
             return predicate(input, !equalValues(input.value("value"), input.value("expected")));
         }
+    }
+
+    private static StepResult invalid(final StepInput input) {
+        return input.optionalValue("fallback").map(PrimitiveStepHandlers::value)
+                .orElseGet(() -> StepResult.outcome("invalid"));
+    }
+
+    private static StepResult identifier(final StepInput input, final String separator, final boolean capitalizeFirst) {
+        final String source = text(input.value("value"));
+        final StringBuilder result = new StringBuilder(source.length());
+        int previous = -1;
+        for (int offset = 0; offset < source.length();) {
+            final int point = source.codePointAt(offset);
+            offset += Character.charCount(point);
+            if (!Character.isLetterOrDigit(point)) {
+                final int type = Character.getType(point);
+                if (previous != -1 && (type == Character.NON_SPACING_MARK
+                        || type == Character.COMBINING_SPACING_MARK || type == Character.ENCLOSING_MARK)) {
+                    result.appendCodePoint(point);
+                } else {
+                    previous = -1;
+                }
+                continue;
+            }
+            // Split "itemID" before I and "HTTPServer" before S.
+            final boolean boundary = previous == -1 || Character.isUpperCase(point)
+                    && (!Character.isUpperCase(previous)
+                    || offset < source.length() && Character.isLowerCase(source.codePointAt(offset)));
+            final boolean capitalize = boundary && (result.isEmpty() ? capitalizeFirst : separator.isEmpty());
+            if (boundary && !result.isEmpty()) result.append(separator);
+            result.appendCodePoint(capitalize ? Character.toTitleCase(point) : Character.toLowerCase(point));
+            previous = point;
+        }
+        return value(RailixValue.string(result.toString()));
     }
 
     private static StepResult unary(

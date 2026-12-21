@@ -11,6 +11,15 @@ public final class GenericContractSteps {
     private GenericContractSteps() {
     }
 
+    /** Adds the namespace used by the external field catalog. */
+    public static final class FieldName {
+        /** Returns the incoming string as an order field name. */
+        public static StepResult process(final StepInput configuration, final StepInput input) {
+            return StepResult.outcome(input.primaryOutcome())
+                    .output("value", RailixValue.string("order." + input.string("value")));
+        }
+    }
+
     /** Passes control from a source Step to its primary outcome. */
     public static final class Trigger {
         /** Creates one stateless trigger handler. */

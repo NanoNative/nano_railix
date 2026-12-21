@@ -90,11 +90,22 @@ checkpoint closes.
 
 ### Text
 
+Identifier operations split on non-alphanumeric separators, lower-to-upper transitions,
+and acronym boundaries. Digits stay with the preceding word. Combining marks stay with
+their base letter. Casing uses locale-independent Unicode code point mappings.
+
 | Status | Step | Class | Shape | Config | Rules |
 | --- | --- | --- | --- | --- | --- |
 | Done | `text.lowercase` | T | STRING -> STRING | none | `Locale.ROOT`; empty stays empty; Unicode case expansion is retained |
 | Done | `text.uppercase` | T | STRING -> STRING | none | `Locale.ROOT`; empty stays empty; Unicode case expansion is retained |
 | Done | `text.trim` | T | STRING -> STRING | none | Java `strip`; empty stays empty; internal whitespace is unchanged |
+| Done | `text.camel-case` | T | STRING -> STRING | none | `HTTPServer ID` becomes `httpServerId` |
+| Done | `text.pascal-case` | T | STRING -> STRING | none | `HTTPServer ID` becomes `HttpServerId` |
+| Done | `text.snake-case` | T | STRING -> STRING | none | `HTTPServer2Port` becomes `http_server2_port` |
+| Done | `text.kebab-case` | T | STRING -> STRING | none | `HTTPServer ID` becomes `http-server-id` |
+| Done | `text.is-blank` | T | STRING -> BOOLEAN | none | Empty or all Java whitespace |
+| Done | `text.remove-prefix` | T | STRING -> STRING | `prefix:STRING`, default `""` | Remove one exact prefix if present |
+| Done | `text.remove-suffix` | T | STRING -> STRING | `suffix:STRING`, default `""` | Remove one exact suffix if present |
 | Done | `text.normalize-space` | T | STRING -> STRING | none | use `Character.isWhitespace`; strip outer whitespace; collapse each internal whitespace run to one ASCII space |
 | Done | `text.normalize-nfc` | T | STRING -> STRING | none | Unicode NFC; already-normalized text is unchanged |
 | Done | `text.length` | T | STRING -> NUMBER | none | count Unicode code points; empty returns `0`; supplementary characters count once |
@@ -112,6 +123,7 @@ checkpoint closes.
 | Done | `number.round` | T | NUMBER -> NUMBER | none | scale `0` with `HALF_UP`; exact halves move away from zero |
 | Done | `number.abs` | T | NUMBER -> NUMBER | none | negative becomes positive; zero and positive unchanged |
 | Done | `number.negate` | T | NUMBER -> NUMBER | none | reverse sign; canonical zero remains zero; the optional minus does not consume magnitude capacity |
+| Done | `number.is-integer` | T | NUMBER -> BOOLEAN | none | Whole numbers including `1.00`, without rounding |
 | Done | `number.sign` | T | NUMBER -> NUMBER | none | return exactly `-1`, `0`, or `1` |
 | Done | `number.greater-than` | T | NUMBER -> BOOLEAN | `than:NUMBER`, default `0` | exact `BigDecimal.compareTo`; equality is false |
 | Done | `number.greater-or-equal` | T | NUMBER -> BOOLEAN | `than:NUMBER`, default `0` | exact comparison; equality ignoring decimal scale is true |
@@ -119,12 +131,14 @@ checkpoint closes.
 | Done | `number.less-or-equal` | T | NUMBER -> BOOLEAN | `than:NUMBER`, default `0` | exact comparison; equality ignoring decimal scale is true |
 | Done | `boolean.not` | T | BOOLEAN -> BOOLEAN | none | true becomes false; false becomes true |
 
-### List And Date
+### List, Object And Date
 
 | Status | Step | Class | Shape | Config | Rules |
 | --- | --- | --- | --- | --- | --- |
 | Done | `list.size` | T | ARRAY -> NUMBER | none | empty returns `0`; nested values each count once |
 | Done | `list.is-empty` | T | ARRAY -> BOOLEAN | none | only zero elements is true |
+| Done | `list.remove-nulls` | T | ARRAY -> ARRAY | none | Remove top-level nulls only, preserving order and duplicates |
+| Done | `object.keys` | T | OBJECT -> ARRAY | none | Return keys in the same order as the canonical JSON writer |
 | Done | `list.reverse` | T | ARRAY -> ARRAY | none | preserve values exactly; empty and single-element arrays are unchanged |
 | Done | `list.sum` | F | ARRAY -> NUMBER | none | numeric values sum exactly; empty returns `0`; any non-number or final sum outside the canonical number domain is `invalid`; intermediate overflow may cancel into a valid final sum |
 | Done | `list.min` | FE | ARRAY -> NUMBER | none | return the first existing least numeric value; empty is `empty`; any non-number is `invalid` |
@@ -137,12 +151,17 @@ existing value at that index. It performs no interpolation and invents no roundi
 
 ### Conversion, Normalization, And Translation
 
+For the three conversions with an optional `fallback`, a well-typed but unconvertible
+value returns `invalid` unless an explicit fallback is set. In that case the result is
+`ok` with that value, including `0` or `false`. A valid conversion always wins.
+Source absence and type mismatches retain the normal host and contract rules.
+
 | Status | Step | Class | Shape | Config | Rules |
 | --- | --- | --- | --- | --- | --- |
-| Done | `text.to-number` | F | STRING -> NUMBER | none | exact JSON number grammar and bounds are `ok`; whitespace, leading plus, leading zero, NaN, infinity, and malformed text are `invalid` |
-| Planned | `text.to-boolean` | F | STRING -> BOOLEAN | none | only exact lowercase `true` and `false` are `ok`; all other text is `invalid` |
+| Done | `text.to-number` | F | STRING -> NUMBER | Optional `fallback:NUMBER` | Accept only bounded JSON numbers, without surrounding whitespace |
+| Done | `text.to-boolean` | F | STRING -> BOOLEAN | Optional `fallback:BOOLEAN` | Accept only exact lowercase `true` and `false` |
 | Done | `number.to-text` | T | NUMBER -> STRING | none | canonical plain JSON number; no exponent or redundant trailing zero |
-| Planned | `number.to-boolean` | F | NUMBER -> BOOLEAN | none | numeric value `0` is false; numeric value `1` is true regardless of decimal scale; every other number is `invalid` |
+| Done | `number.to-boolean` | F | NUMBER -> BOOLEAN | Optional `fallback:BOOLEAN` | Accept only zero and one regardless of decimal scale |
 | Done | `boolean.to-text` | T | BOOLEAN -> STRING | none | return exact lowercase `true` or `false` |
 | Done | `boolean.to-number` | T | BOOLEAN -> NUMBER | none | false returns `0`; true returns `1` |
 | Done | `value.wrap-list` | T | ANY -> ARRAY | none | return one-element array; an array input becomes a nested one-element array; null is retained |
@@ -323,8 +342,9 @@ boundary.
 ## Develop A Unary Step
 
 "Primitive" is a compact Creator presentation and product role, not a `StepDefinition.Kind`.
-A small value operation is an ordinary `STEP` with one receive, one return, and an explicitly named
-primary outcome when `next` is not suitable:
+The public `transform(from, to)` shorthand declares the two ordinary `value` ports and
+defaults the primary outcome to `ok`. An explicit `primaryOutcome(...)` takes precedence.
+Built-in and installed Steps produce the same contract as spelling out these ports.
 
 ```java
 public final class Lowercase {
@@ -340,9 +360,7 @@ public final class Lowercase {
 }
 
 StepDefinition.named("text.lowercase", "1")
-        .primaryOutcome("ok")
-        .receive("value", ValueShape.STRING)
-        .returns("value", ValueShape.STRING)
+        .transform(ValueShape.STRING, ValueShape.STRING)
         .implementation(Lowercase.class);
 ```
 
@@ -352,8 +370,7 @@ Built-in and bundle Steps use this same static PROCESS signature. Old bundles us
 `StepHandler.run` must be rebuilt; there is no second legacy execution path. Configuration
 contains compiled literals, paths and selected options, while `input` supplies invocation values
 and compiled nested programs. Constructors are never a Step startup hook.
-`.primaryOutcome("ok")` deliberately replaces `next` for the unary operation above. Additional
-`.outcome(...)` calls declare explicit non-primary results such as `invalid` or `empty`.
+Additional `.outcome(...)` calls declare explicit non-primary results such as `invalid` or `empty`.
 Optional `.displayName(...)` and `.searchTerms(...)` values affect only Creator presentation and
 search; compiler and runtime behavior remains entirely in the functional contract.
 
@@ -371,8 +388,5 @@ the reusable Step template remain roadmap Item 4.
 - [`PrimitiveSteps.java`](../../modules/railix-stdlib/src/main/java/dev/nanonative/railix/stdlib/PrimitiveSteps.java)
 - [Roadmap Item 3](../roadmap.md)
 
-Thirty-seven `Done` rows are proven: five total rows by Item 2, `text.to-number` no-write
-continuation by Item 3 checkpoint 2, four collection rows with explicit `empty`/`invalid`
-Primitive outcomes by Item 3 checkpoint 3, and all 27 total-catalog rows in checkpoint 4.
-The remaining eight `Planned` fallible rows stay unsupported until Item 3 checkpoint 5 is
-accepted.
+The catalog tables above track support. Generated application tests cover the primitive
+rules. Creator tests exercise preview, typed fallbacks and installed providers.

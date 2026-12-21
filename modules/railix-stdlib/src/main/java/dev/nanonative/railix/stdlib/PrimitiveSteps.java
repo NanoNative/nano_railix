@@ -23,19 +23,43 @@ public final class PrimitiveSteps {
                 primitive("text.uppercase", ValueShape.STRING, ValueShape.STRING,
                         PrimitiveStepHandlers.Uppercase.class),
                 primitive("text.trim", ValueShape.STRING, ValueShape.STRING,
-                        PrimitiveStepHandlers.Trim.class),
+                        PrimitiveStepHandlers.Trim.class, "strip"),
                 primitive("text.normalize-space", ValueShape.STRING, ValueShape.STRING,
                         PrimitiveStepHandlers.NormalizeSpace.class),
                 primitive("text.normalize-nfc", ValueShape.STRING, ValueShape.STRING,
                         PrimitiveStepHandlers.NormalizeNfc.class),
+                primitive("text.camel-case", ValueShape.STRING, ValueShape.STRING,
+                        PrimitiveStepHandlers.CamelCase.class, "camelCase"),
+                primitive("text.pascal-case", ValueShape.STRING, ValueShape.STRING,
+                        PrimitiveStepHandlers.PascalCase.class, "pascalCase"),
+                primitive("text.snake-case", ValueShape.STRING, ValueShape.STRING,
+                        PrimitiveStepHandlers.SnakeCase.class, "snakeCase"),
+                primitive("text.kebab-case", ValueShape.STRING, ValueShape.STRING,
+                        PrimitiveStepHandlers.KebabCase.class, "kebabCase"),
                 primitive("text.length", ValueShape.STRING, ValueShape.NUMBER,
                         PrimitiveStepHandlers.TextLength.class),
                 primitive("text.is-empty", ValueShape.STRING, ValueShape.BOOLEAN,
                         PrimitiveStepHandlers.TextIsEmpty.class),
-                textPredicate("text.contains", "needle", PrimitiveStepHandlers.Contains.class),
-                textPredicate("text.starts-with", "prefix", PrimitiveStepHandlers.StartsWith.class),
-                textPredicate("text.ends-with", "suffix", PrimitiveStepHandlers.EndsWith.class),
-                textToNumber(),
+                primitive("text.is-blank", ValueShape.STRING, ValueShape.BOOLEAN,
+                        PrimitiveStepHandlers.TextIsBlank.class),
+                textOperation("text.contains", "needle", ValueShape.BOOLEAN,
+                        PrimitiveStepHandlers.Contains.class),
+                textOperation("text.starts-with", "prefix", ValueShape.BOOLEAN,
+                        PrimitiveStepHandlers.StartsWith.class),
+                textOperation("text.ends-with", "suffix", ValueShape.BOOLEAN,
+                        PrimitiveStepHandlers.EndsWith.class),
+                textOperation("text.remove-prefix", "prefix", ValueShape.STRING,
+                        PrimitiveStepHandlers.RemovePrefix.class),
+                textOperation("text.remove-suffix", "suffix", ValueShape.STRING,
+                        PrimitiveStepHandlers.RemoveSuffix.class),
+                conversion("text.to-number", ValueShape.STRING, ValueShape.NUMBER,
+                        PrimitiveStepHandlers.TextToNumber.class),
+                conversion("text.to-boolean", ValueShape.STRING, ValueShape.BOOLEAN,
+                        PrimitiveStepHandlers.TextToBoolean.class),
+                conversion("number.to-boolean", ValueShape.NUMBER, ValueShape.BOOLEAN,
+                        PrimitiveStepHandlers.NumberToBoolean.class),
+                primitive("number.is-integer", ValueShape.NUMBER, ValueShape.BOOLEAN,
+                        PrimitiveStepHandlers.NumberIsInteger.class),
                 primitive("number.floor", ValueShape.NUMBER, ValueShape.NUMBER,
                         PrimitiveStepHandlers.Floor.class),
                 primitive("number.ceil", ValueShape.NUMBER, ValueShape.NUMBER,
@@ -72,6 +96,10 @@ public final class PrimitiveSteps {
                         PrimitiveStepHandlers.ListSize.class),
                 primitive("list.is-empty", ValueShape.ARRAY, ValueShape.BOOLEAN,
                         PrimitiveStepHandlers.ListIsEmpty.class),
+                primitive("list.remove-nulls", ValueShape.ARRAY, ValueShape.ARRAY,
+                        PrimitiveStepHandlers.RemoveNulls.class),
+                primitive("object.keys", ValueShape.OBJECT, ValueShape.ARRAY,
+                        PrimitiveStepHandlers.ObjectKeys.class),
                 listReverse(),
                 listSum(),
                 listExtreme("list.min", true),
@@ -88,9 +116,7 @@ public final class PrimitiveSteps {
                 StepDefinition.named("value.is-type", "1")
                         .displayName("Is Type")
                         .searchTerms("type", "shape")
-                        .primaryOutcome("ok")
-                        .receive("value", ValueShape.ANY)
-                        .returns("value", ValueShape.BOOLEAN)
+                        .transform(ValueShape.ANY, ValueShape.BOOLEAN)
                         .input("type", StepDefinition.Input.options(Arrays.stream(ValueShape.values())
                                 .filter(shape -> shape != ValueShape.ANY)
                                 .map(shape -> StepDefinition.Input.option(shape.name().toLowerCase(Locale.ROOT)))
@@ -112,16 +138,13 @@ public final class PrimitiveSteps {
             final String id,
             final ValueShape input,
             final ValueShape output,
-            final Class<?> implementation
+            final Class<?> implementation,
+            final String... searchTerms
     ) {
-        return primitive(
-                id,
-                input,
-                ValueRefinement.none(),
-                output,
-                ValueRefinement.none(),
-                implementation
-        );
+        return StepDefinition.named(id, "1")
+                .transform(input, output)
+                .searchTerms(searchTerms)
+                .implementation(implementation);
     }
 
     private static StepDefinition primitive(
@@ -196,23 +219,20 @@ public final class PrimitiveSteps {
         return StepDefinition.named(id, "1")
                 .displayName(displayName)
                 .searchTerms(searchTerms)
-                .primaryOutcome("ok")
-                .receive("value", ValueShape.NUMBER)
-                .returns("value", ValueShape.BOOLEAN)
+                .transform(ValueShape.NUMBER, ValueShape.BOOLEAN)
                 .input("than", StepDefinition.Input.json(ValueShape.NUMBER)
                         .defaultValue(RailixValue.number(0)))
                 .implementation(implementation);
     }
 
-    private static StepDefinition textPredicate(
+    private static StepDefinition textOperation(
             final String id,
             final String input,
+            final ValueShape output,
             final Class<?> implementation
     ) {
         return StepDefinition.named(id, "1")
-                .primaryOutcome("ok")
-                .receive("value", ValueShape.STRING)
-                .returns("value", ValueShape.BOOLEAN)
+                .transform(ValueShape.STRING, output)
                 .input(input, StepDefinition.Input.json(ValueShape.STRING)
                         .defaultValue(RailixValue.string("")))
                 .implementation(implementation);
@@ -227,29 +247,29 @@ public final class PrimitiveSteps {
         return StepDefinition.named(id, "1")
                 .displayName(displayName)
                 .searchTerms(searchTerms)
-                .primaryOutcome("ok")
-                .receive("value", ValueShape.ANY)
-                .returns("value", ValueShape.BOOLEAN)
+                .transform(ValueShape.ANY, ValueShape.BOOLEAN)
                 .input("expected", StepDefinition.Input.json(ValueShape.ANY)
                         .defaultValue(RailixValue.nullValue()))
                 .implementation(implementation);
     }
 
-    private static StepDefinition textToNumber() {
-        return StepDefinition.named("text.to-number", "1")
-                .primaryOutcome("ok")
-                .receive("value", ValueShape.STRING)
-                .returns("value", ValueShape.NUMBER)
+    private static StepDefinition conversion(
+            final String id,
+            final ValueShape from,
+            final ValueShape to,
+            final Class<?> implementation
+    ) {
+        return StepDefinition.named(id, "1")
+                .transform(from, to)
+                .input("fallback", StepDefinition.Input.json(to).optional())
                 .outcome("invalid")
-                .implementation(PrimitiveStepHandlers.TextToNumber.class);
+                .implementation(implementation);
     }
 
     private static StepDefinition utcMillis() {
         return StepDefinition.named("date.is-utc-millis", "1")
                 .displayName("Is UTC Millis")
-                .primaryOutcome("ok")
-                .receive("value", ValueShape.NUMBER)
-                .returns("value", ValueShape.BOOLEAN)
+                .transform(ValueShape.NUMBER, ValueShape.BOOLEAN)
                 .implementation(PrimitiveStepHandlers.UtcMillis.class);
     }
 
@@ -265,9 +285,7 @@ public final class PrimitiveSteps {
 
     private static StepDefinition listPercentile() {
         return StepDefinition.named("list.percentile", "1")
-                .primaryOutcome("ok")
-                .receive("value", ValueShape.ARRAY)
-                .returns("value", ValueShape.NUMBER)
+                .transform(ValueShape.ARRAY, ValueShape.NUMBER)
                 .input("percentile", StepDefinition.Input.json(ValueShape.NUMBER)
                         .defaultValue(RailixValue.number(95))
                         .between(RailixValue.number(0), RailixValue.number(100)))
@@ -282,9 +300,7 @@ public final class PrimitiveSteps {
             final Class<?> implementation
     ) {
         final StepDefinition.Builder builder = StepDefinition.named(id, "1")
-                .primaryOutcome("ok")
-                .receive("value", ValueShape.ARRAY)
-                .returns("value", ValueShape.NUMBER);
+                .transform(ValueShape.ARRAY, ValueShape.NUMBER);
         if (emptyAware) {
             builder.outcome("empty");
         }

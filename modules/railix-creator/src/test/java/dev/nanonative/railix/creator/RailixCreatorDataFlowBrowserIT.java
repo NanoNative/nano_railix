@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import thirdparty.conformance.GenericContractSteps;
 import thirdparty.conformance.MatcherConformanceSteps;
@@ -380,6 +381,78 @@ final class RailixCreatorDataFlowBrowserIT extends RailixCreatorBrowserSupport {
         org.assertj.core.api.Assertions.assertThat(runResult(1)).isEqualTo(RailixValue.string("abc"));
         org.assertj.core.api.Assertions.assertThat(runResult(2)).isEqualTo(RailixValue.string("missing"));
         org.assertj.core.api.Assertions.assertThat(pageErrors).isEmpty();
+    }
+
+    @Test
+    @Tag("responsive")
+    void invalidConversionCanUseZeroWithoutLosingItsRoute() throws Exception {
+        openConversion("""
+                {"use":"text.to-number","inputs":{}}
+                """);
+        org.assertj.core.api.Assertions.assertThat(runResult(1)).isEqualTo(RailixValue.string("archived"));
+        selectWorldNode("convert");
+        chooseVisibleExample("command:1");
+        final var preview = page.locator("[data-preview-stage='0']");
+        assertThat(preview).hasText("invalid");
+        final var fallback = page.locator("#operations-0-fallback-present");
+        fallback.scrollIntoViewIfNeeded();
+        final Path screenshots = Files.createDirectories(Path.of("target", "screenshots"));
+        page.screenshot(new Page.ScreenshotOptions().setPath(screenshots.resolve(
+                "inline-invalid-" + page.viewportSize().width + ".png")));
+        fallback.check();
+        waitForText("#build-state", "Running");
+        assertThat(preview).hasText("0");
+        page.screenshot(new Page.ScreenshotOptions().setPath(screenshots.resolve(
+                "inline-fallback-" + page.viewportSize().width + ".png")));
+        page.reload();
+        waitForText("#build-state", "Running");
+        org.assertj.core.api.Assertions.assertThat(runResult(0)).isEqualTo(RailixValue.number(123));
+        org.assertj.core.api.Assertions.assertThat(runResult(1)).isEqualTo(RailixValue.number(0));
+        org.assertj.core.api.Assertions.assertThat(runResult(2)).isEqualTo(RailixValue.string("missing"));
+        selectWorldNode("convert");
+        fallback.uncheck();
+        waitForText("#build-state", "Running");
+        org.assertj.core.api.Assertions.assertThat(runResult(1)).isEqualTo(RailixValue.string("archived"));
+        org.assertj.core.api.Assertions.assertThat(pageErrors).isEmpty();
+    }
+
+    @Test
+    void installedTransformationsComposeWithTheBuiltInCatalog() throws Exception {
+        creator.close();
+        final var field = StepDefinition.named("acme.field-name", "1")
+                .transform(ValueShape.STRING, ValueShape.STRING)
+                .implementation(GenericContractSteps.FieldName.class);
+        GeneratedApplicationFixture.installedCatalog(directory, List.of(field), GenericContractSteps.FieldName.class);
+        creator = CreatorServer.start(0, directory.resolve("project.json"), directory.resolve("railix-home"));
+        page.navigate(creator.baseUri().toString());
+        preparePrimitiveSearch("{\"payload\":{\"value\":\"Shipping ZIP\"}}", "camelCase");
+        page.locator("#steps-options [data-add-nested='text.camel-case']").click();
+        waitForText("#build-state", "Built");
+        fillStepSearch("#steps-search", "acme.field-name");
+        page.locator("#steps-options [data-add-nested='acme.field-name']").click();
+        waitForText("#build-state", "Built");
+        assertThat(page.locator("[data-preview-stage='1']")).hasText("\"order.shippingZip\"");
+        org.assertj.core.api.Assertions.assertThat(runResult()).isEqualTo(RailixValue.string("order.shippingZip"));
+        org.assertj.core.api.Assertions.assertThat(pageErrors).isEmpty();
+    }
+
+    @ParameterizedTest
+    @Tag("responsive")
+    @CsvSource({"text.to-boolean, '\"TRUE\"'", "number.to-boolean, 2"})
+    void booleanConversionsOfferOnlyTheMatchingTypeAndAcceptFalse(final String id, final String input) {
+        preparePrimitiveSearch("{\"payload\":{\"value\":" + input + "}}", "to boolean");
+        final var choice = page.locator("#steps-options [data-add-nested]");
+        assertThat(choice).hasCount(1);
+        assertThat(choice).hasAttribute("data-add-nested", id);
+        assertThat(choice).containsText("boolean or Invalid");
+        choice.click();
+        waitForText("#build-state", "Running");
+        final var preview = page.locator("[data-preview-stage='0']");
+        assertThat(preview).hasText("invalid");
+        page.locator("#steps-0-fallback-present").check();
+        waitForText("#build-state", "Running");
+        assertThat(preview).hasText("false");
+        org.assertj.core.api.Assertions.assertThat(runResult()).isEqualTo(RailixValue.bool(false));
     }
 
     void openConversion(final String operations) throws Exception {

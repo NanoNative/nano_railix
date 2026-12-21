@@ -311,12 +311,15 @@ class PrimitiveStepsCreatorProjectE2eTest {
 
     @ParameterizedTest(name = "{0} declares default empty {1}")
     @CsvSource({
-            "text.starts-with, prefix",
-            "text.ends-with, suffix"
+            "text.starts-with, prefix, BOOLEAN",
+            "text.ends-with, suffix, BOOLEAN",
+            "text.remove-prefix, prefix, STRING",
+            "text.remove-suffix, suffix, STRING"
     })
     void textBoundaryDeclaresADefaultEmptyStringConfiguration(
             final String primitive,
-            final String input
+            final String input,
+            final ValueShape output
     ) {
         final StepDefinition definition = catalog().find(primitive).orElseThrow();
 
@@ -327,7 +330,7 @@ class PrimitiveStepsCreatorProjectE2eTest {
                 definition.outcomes()
         )).containsExactly(
                 List.of(new StepDefinition.Port("value", ValueShape.STRING)),
-                List.of(new StepDefinition.Port("value", ValueShape.BOOLEAN)),
+                List.of(new StepDefinition.Port("value", output)),
                 List.of(new StepDefinition.Field(
                         input,
                         Input.json(ValueShape.STRING).defaultValue(RailixValue.string(""))
@@ -337,7 +340,7 @@ class PrimitiveStepsCreatorProjectE2eTest {
     }
 
     @ParameterizedTest(name = "{0} rejects wrong configuration shape")
-    @ValueSource(strings = {"text.starts-with", "text.ends-with"})
+    @ValueSource(strings = {"text.starts-with", "text.ends-with", "text.remove-prefix", "text.remove-suffix"})
     void textBoundaryRejectsWrongConfigurationShape(final String primitive) {
         final String input = textBoundaryInput(primitive);
 
@@ -351,7 +354,7 @@ class PrimitiveStepsCreatorProjectE2eTest {
     }
 
     @ParameterizedTest(name = "{0} rejects unknown configuration")
-    @ValueSource(strings = {"text.starts-with", "text.ends-with"})
+    @ValueSource(strings = {"text.starts-with", "text.ends-with", "text.remove-prefix", "text.remove-suffix"})
     void textBoundaryRejectsUnknownConfiguration(final String primitive) {
         final String input = textBoundaryInput(primitive);
 
@@ -615,13 +618,35 @@ class PrimitiveStepsCreatorProjectE2eTest {
         assertUnknownConfiguration("value.to-json", "null");
     }
 
-    @Test
-    void textToNumberDeclaresTheFallibleStringToNumberContract() {
-        final StepDefinition definition = catalog().find("text.to-number").orElseThrow();
+    @ParameterizedTest
+    @CsvSource({
+            "text.camel-case, STRING, STRING", "text.pascal-case, STRING, STRING",
+            "text.snake-case, STRING, STRING", "text.kebab-case, STRING, STRING",
+            "text.is-blank, STRING, BOOLEAN", "number.is-integer, NUMBER, BOOLEAN",
+            "list.remove-nulls, ARRAY, ARRAY", "object.keys, OBJECT, ARRAY"
+    })
+    void totalTransformationsExposeOnlyTheirValuePorts(final String id, final ValueShape from, final ValueShape to) {
+        assertTotalContract(id, from, to);
+    }
 
-        assertThat(definition.receives()).containsExactly(new StepDefinition.Port("value", ValueShape.STRING));
-        assertThat(definition.returns()).containsExactly(new StepDefinition.Port("value", ValueShape.NUMBER));
+    @ParameterizedTest
+    @CsvSource({"text.to-number, STRING, NUMBER", "text.to-boolean, STRING, BOOLEAN", "number.to-boolean, NUMBER, BOOLEAN"})
+    void conversionsDeclareAnOptionalFallbackOfTheResultType(
+            final String id, final ValueShape from, final ValueShape to
+    ) {
+        final StepDefinition definition = catalog().find(id).orElseThrow();
+
+        assertThat(definition.receives()).containsExactly(new StepDefinition.Port("value", from));
+        assertThat(definition.returns()).containsExactly(new StepDefinition.Port("value", to));
+        assertThat(definition.inputs()).containsExactly(new StepDefinition.Field("fallback", Input.json(to).optional()));
         assertThat(definition.outcomes()).containsExactly("ok", "invalid");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"text.to-number, number", "text.to-boolean, boolean", "number.to-boolean, boolean"})
+    void fallbackTypeErrorsPointToTheSettingBeforeExecution(final String id, final String type) {
+        assertConfiguredRejection(id, "{\"fallback\":\"0\"}", "PROJECT_INPUT_SHAPE_INVALID",
+                "Step input must be " + type + ".", "nodes[2].inputs.steps[0].inputs.fallback");
     }
 
     @Test
@@ -762,7 +787,7 @@ class PrimitiveStepsCreatorProjectE2eTest {
     }
 
     private static String textBoundaryInput(final String primitive) {
-        return primitive.equals("text.starts-with") ? "prefix" : "suffix";
+        return primitive.equals("text.starts-with") || primitive.equals("text.remove-prefix") ? "prefix" : "suffix";
     }
 
     private static void assertTotalContract(
