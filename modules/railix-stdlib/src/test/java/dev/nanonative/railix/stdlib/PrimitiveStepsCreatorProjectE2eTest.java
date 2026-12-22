@@ -852,6 +852,17 @@ class PrimitiveStepsCreatorProjectE2eTest {
                 }));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"", "yyyy", "dd.dd.yyyy", "DD.MM.YYYY", "yyyy-MM-dd HH:mm", "yyyyMMdd[", "yyyy-MM-dd-MM"})
+    void invalidOutputFormatPointsToThePattern(final String pattern) {
+        final String config = """
+                {"output_format":{"option":"custom","inputs":{"pattern":"%s"}}}
+                """.formatted(pattern);
+        assertConfiguredRejection("number.to-date", config, "PROJECT_INPUT_VALIDATION_INVALID",
+                "Use yyyy, MM and dd once each, for example yyyy/MM/dd.",
+                "nodes[2].inputs.steps[0].inputs.output_format.inputs.pattern");
+    }
+
     private static void assertUnknownConfiguration(final String primitive, final String input) {
         final String source = project(List.of(primitive), input).replace(
                 "{\"use\":\"" + primitive + "\",\"inputs\":{}}",

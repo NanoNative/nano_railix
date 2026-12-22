@@ -425,9 +425,15 @@ final class RailixCreatorDataFlowBrowserIT extends RailixCreatorBrowserSupport {
         rules.locator("[data-range-rule='markers']").click();
         waitForText("#build-state", "Running");
         assertThat(page.locator("[data-preview-stage='0']")).hasText("\"INV-42\"");
+        assertThat(page.locator(".value-origin mark")).hasText("INV-42");
         page.locator(".nested-step").scrollIntoViewIfNeeded();
         page.screenshot(new Page.ScreenshotOptions().setPath(Path.of("target", "screenshots")
                 .resolve("substring-settings-" + page.viewportSize().width + ".png")));
+        page.locator("#steps-compare > summary").click();
+        page.locator("#steps-compare button").last().click();
+        assertThat(page.locator("[data-preview-stage='0']")).hasText("invalid");
+        assertThat(page.locator(".value-origin mark")).hasCount(0);
+        assertThat(page.locator("#inspector-identity")).isInViewport();
         page.locator("#editor-undo").click();
         waitForText("#build-state", "Running");
         assertThat(page.locator(".nested-step")).hasCount(0);
@@ -470,6 +476,138 @@ final class RailixCreatorDataFlowBrowserIT extends RailixCreatorBrowserSupport {
         fallback.uncheck();
         waitForText("#build-state", "Running");
         org.assertj.core.api.Assertions.assertThat(runResult(1)).isEqualTo(RailixValue.string("archived"));
+        org.assertj.core.api.Assertions.assertThat(pageErrors).isEmpty();
+    }
+
+    @Test
+    @Tag("responsive")
+    void compareRecordedValuesAndRepairOneStageOfAnInstalledProcess() throws Exception {
+        openConversion("""
+                {"use":"text.to-number","inputs":{}},{"use":"number.to-text","inputs":{}},
+                {"use":"text.to-number","inputs":{}}
+                """);
+        selectWorldNode("convert");
+        chooseVisibleExample("command:0");
+        final var compare = page.locator("#operations-compare > summary");
+        assertThat(compare).containsText("1 of 3");
+        final var identity = page.locator("#inspector-identity");
+        assertThat(identity).isInViewport();
+        assertThat(identity.locator("small")).hasText("Step");
+        assertThat(identity.locator("h2")).hasText("Convert");
+        final String before = Files.readString(directory.resolve("project.json"));
+        compare.press("Enter");
+        final var cases = page.locator("#operations-compare button");
+        assertThat(cases).hasCount(3);
+        assertThat(cases.nth(1)).containsText("Invalid");
+        assertThat(cases.nth(1)).containsText("Not run");
+        assertThat(cases.last()).containsText("Missing");
+        cases.nth(1).click();
+        assertThat(page.locator("#visible-example")).hasValue("command:1");
+        assertThat(page.locator("[data-preview-stage='0']")).hasText("invalid");
+        final var skipped = page.locator(".value-step").getByText("Not run");
+        assertThat(skipped).hasCount(2);
+        final var first = page.locator("#operations-0-fallback-present");
+        final var last = page.locator("#operations-2-fallback-present");
+        assertThat(first).isVisible();
+        assertThat(last).isHidden();
+        assertThat(identity).isInViewport();
+        page.locator("#operations-2-toggle").press("Space");
+        assertThat(last).isVisible();
+        assertThat(first).isHidden();
+        cases.nth(1).click();
+        final var value = page.locator("[data-preview-stage='0']");
+        assertThat(value).isInViewport();
+        org.assertj.core.api.Assertions.assertThat(Files.readString(directory.resolve("project.json"))).isEqualTo(before);
+        first.check();
+        assertThat(compare).containsText("2 of 3");
+        assertThat(value).isInViewport();
+        assertThat(first).isInViewport();
+        assertThat(first).isFocused();
+        assertThat(cases.nth(1)).containsText("0");
+        assertThat(page.locator("[data-preview-stage='2']")).hasText("0");
+        assertThat(skipped).hasCount(0);
+        assertThat(first).isChecked();
+        page.locator("#editor-undo").click();
+        assertThat(compare).containsText("1 of 3");
+        assertThat(value).hasText("invalid");
+        assertThat(first).isInViewport();
+        cases.last().click();
+        assertThat(page.locator(".value-origin")).hasText("Missing");
+        assertThat(page.locator("[data-preview-stage]")).hasCount(0);
+        assertThat(skipped).hasCount(3);
+        page.locator("[data-clear-example]").click();
+        assertThat(skipped).hasCount(0);
+        assertThat(page.locator(".value-origin")).isEmpty();
+        assertThat(identity).isInViewport();
+        org.assertj.core.api.Assertions.assertThat(runResult(1)).isEqualTo(RailixValue.string("archived"));
+        org.assertj.core.api.Assertions.assertThat(pageErrors).isEmpty();
+    }
+
+    @Test
+    @Tag("responsive")
+    void tabAfterEditingFallbackKeepsFocusOnTheNextSettingAfterRebuild() throws Exception {
+        openConversion("""
+                {"use":"text.to-date","inputs":{}}
+                """);
+        selectWorldNode("convert");
+        chooseVisibleExample("command:1");
+        final var value = page.locator("[data-preview-stage='0']");
+        assertThat(value).hasText("invalid");
+        page.locator("#operations-0-fallback-present").check();
+        final var fallback = page.locator("#operations-0-fallback-value");
+        fallback.fill("review");
+        fallback.press("Tab");
+        assertThat(value).hasText("\"review\"");
+        final var options = page.locator("#operations-0-more > summary");
+        assertThat(options).isFocused();
+        page.keyboard().press("Enter");
+        assertThat(page.locator("#operations-0-unit-option")).isVisible();
+        org.assertj.core.api.Assertions.assertThat(pageErrors).isEmpty();
+    }
+
+    @Test
+    @Tag("responsive")
+    void dateOutputFormatChangesTheResultWithoutReinterpretingTheSource() throws Exception {
+        preparePrimitiveSearch("{\"payload\":{\"value\":\" 2025-04-03 \"}}", "trim");
+        page.locator("#steps-options [data-add-nested='text.trim']").click();
+        waitForText("#build-state", "Running");
+        fillStepSearch("#steps-search", "toDate");
+        page.locator("#steps-options [data-add-nested='text.to-date']").click();
+        final var result = page.locator("[data-preview-stage='1']");
+        assertThat(result).hasText("\"2025-04-03\"");
+        final var format = page.locator("#steps-1-output-format-option");
+        assertThat(format).hasValue("ISO");
+        format.selectOption(new com.microsoft.playwright.options.SelectOption().setLabel("dd.MM.yyyy"));
+        assertThat(result).hasText("\"03.04.2025\"");
+        final var unit = page.locator("#steps-1-unit-option");
+        assertThat(unit).isHidden();
+        page.locator("#steps-1-more > summary").click();
+        assertThat(unit).hasValue("milliseconds");
+        unit.selectOption("seconds");
+        waitForText("#build-state", "Running");
+        assertThat(result).hasText("\"03.04.2025\"");
+        org.assertj.core.api.Assertions.assertThat(format.boundingBox().width)
+                .as("space for dd.MM.yyyy beside the dropdown arrow").isGreaterThanOrEqualTo(160);
+        format.selectOption("custom");
+        final var pattern = page.locator("#steps-1-output-format-pattern-value");
+        pattern.fill("HH:mm");
+        pattern.press("Tab");
+        assertThat(page.locator("#steps-1-output-format-pattern-error")).containsText("yyyy");
+        final var feedback = page.locator("[data-input-name='pattern']").getByText("Use yyyy");
+        assertThat(feedback).hasCount(1);
+        pattern.fill("yyyy_MM_dd");
+        pattern.press("Tab");
+        assertThat(result).hasText("\"2025_04_03\"");
+        assertThat(feedback).hasCount(0);
+        page.locator(".nested-step").last().scrollIntoViewIfNeeded();
+        page.screenshot(new Page.ScreenshotOptions().setPath(Files.createDirectories(Path.of("target", "screenshots"))
+                .resolve("date-format-" + page.viewportSize().width + ".png")));
+        page.reload();
+        waitForText("#build-state", "Running");
+        org.assertj.core.api.Assertions.assertThat(runResult()).isEqualTo(RailixValue.string("2025_04_03"));
+        selectWorldNode("result");
+        assertThat(unit).isVisible();
+        assertThat(unit).hasValue("seconds");
         org.assertj.core.api.Assertions.assertThat(pageErrors).isEmpty();
     }
 
@@ -536,6 +674,8 @@ final class RailixCreatorDataFlowBrowserIT extends RailixCreatorBrowserSupport {
         page.locator("#steps-options [data-add-nested='acme.field-name']").click();
         waitForText("#build-state", "Built");
         assertThat(page.locator("[data-preview-stage='1']")).hasText("\"order.shippingZip\"");
+        page.locator("#steps-compare > summary").click();
+        assertThat(page.locator("#steps-compare button").first()).containsText("order.shippingZip");
         org.assertj.core.api.Assertions.assertThat(runResult()).isEqualTo(RailixValue.string("order.shippingZip"));
         org.assertj.core.api.Assertions.assertThat(pageErrors).isEmpty();
     }

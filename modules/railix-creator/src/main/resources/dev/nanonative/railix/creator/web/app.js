@@ -425,8 +425,11 @@ function render() {
     ? [...inspectorElement.querySelectorAll("details[open][id]")].map(detail => detail.id) : [];
   const content = document.querySelector('#inspector-content');
   const context = `${state.regionSelection?.id || state.selection.id}:${state.inspectorMode}`;
-  const scrollTop = content.dataset.context === context ? content.scrollTop : 0;
-  const active = content.dataset.context === context && content.contains(document.activeElement)
+  const sameContext = content.dataset.context === context;
+  const scrollTop = sameContext ? content.scrollTop : 0;
+  const restoreStage = sameContext && visibleValueStage(content);
+  const stageControl = sameContext && document.activeElement.closest(".value-step") && document.activeElement.id;
+  const active = sameContext && content.contains(document.activeElement)
     && document.activeElement.matches('input:not([type=checkbox]):not([type=radio]):not([type=file]), textarea')
     ? document.activeElement : null;
   const draft = active?.id ? {id:active.id, value:active.value, start:active.selectionStart,
@@ -441,18 +444,18 @@ function render() {
   else tabs.replaceChildren(...(navigation ? [navigation] : []));
   if (focusedTab) document.querySelector(`#inspector-tab-${focusedTab}`)?.focus({preventScroll:true});
   inspectorElement.dataset.selection = state.regionSelection?.id || state.selection.id;
-  renderPreview();
   openDetails.forEach(id => {
     const detail = document.getElementById(id);
     if (detail) detail.open = true;
   });
+  renderPreview(null);
   const editing = draft && document.getElementById(draft.id);
   if (editing && content.contains(editing) && !editing.disabled) {
     editing.value = draft.value;
     editing.focus({preventScroll:true});
     if (draft.start !== null) editing.setSelectionRange(draft.start, draft.end, draft.direction);
     editing.scrollTop = draft.scroll;
-  }
+  } else if (stageControl) document.getElementById(stageControl)?.focus({preventScroll:true});
   document.querySelector("#overlay").innerHTML = picker() + groupPicker();
   document.querySelector('#group-dialog')?.showModal();
   state.world?.preview(null);
@@ -467,7 +470,7 @@ function render() {
   }
   renderWorldStatus();
   syncInspectorLayout();
-  content.scrollTop = scrollTop;
+  if (!restoreStage || !restoreStage()) content.scrollTop = scrollTop;
 }
 
 async function showLiveConnections() {
@@ -663,7 +666,7 @@ function renderDock() {
   renderDockMarkup(document.querySelector('#inspector-deletion'), deletion ? `<button type="button" ${deletion} class="danger" title="Delete ${html(name)}" aria-label="Delete ${html(name)}"><i class="hud-symbol" data-symbol="trash" aria-hidden="true"></i><span>Delete</span></button>` : '');
   footer.hidden = !deletion && !phoneInspector.matches;
   const type = region ? 'Group' : app ? 'Application' : trigger ? 'Trigger'
-    : definition.outcomes?.length > 1 ? stepName(definition) : 'Step';
+    : definition.outcomes?.length > 1 && name !== stepName(definition) ? stepName(definition) : 'Step';
   const identity = document.querySelector('#inspector-identity');
   renderDockMarkup(identity, `<div class="selection-portrait" aria-hidden="true"><div></div></div><div><small>${html(type)}${region ? ` / ${html(count(region.count,'Step'))}` : ''}</small><h2 title="${html(region?.id || operation.id)}">${html(name)}</h2></div>`);
   const portrait=identity.querySelector('.selection-portrait > div');
@@ -1875,7 +1878,7 @@ function configuredSummary(operation, inputs, base) {
     } else if (input.type === "options") {
       const option = input.options.find(candidate => candidate.name === value?.option);
       if (option) {
-        summary.options.push(inputLabel(option.name));
+        summary.options.push(optionLabel(option));
         mergeSummary(summary, configuredSummary(operation, option.inputs, [...locator, "inputs"]));
       }
     } else if (input.type === "candidates") {
@@ -2642,6 +2645,8 @@ function focusDiagnosticPath(path) {
     || fields.filter(field=>path?.startsWith(field.dataset.settingPath+'.') || path?.startsWith(field.dataset.settingPath+'['))
       .sort((a,b)=>b.dataset.settingPath.length-a.dataset.settingPath.length)[0];
   if(!field)return false;
+  const stage = field.closest(".stage-settings");
+  if (stage) expandValueStage(stage.parentElement);
   for(let parent=field.parentElement;parent;parent=parent.parentElement)if(parent.tagName==='DETAILS')parent.open=true;
   field.scrollIntoView({block:'center'});field.focus({preventScroll:true});return true;
 }
@@ -2660,12 +2665,14 @@ function renderFieldDiagnostics(operation) {
     if(!field)continue;
     shown.add(issue.path);
     retained.add(field);field.dataset.hasError='true';
-    const hint=diagnosticHint(issue,operation);
-    let message=field.querySelector(':scope > [data-field-error]');
-    if(!message){message=document.createElement('output');message.dataset.fieldError='';message.className='field-error';field.append(message);}
-    if(message.textContent!==hint.text)message.textContent=hint.text;
     const input=field.querySelector('input,textarea,select,.path-button');
     if(input)input.setAttribute('aria-invalid','true');
+    const hint=diagnosticHint(issue,operation);
+    if (!field.querySelector(":scope > .input-error")) {
+      let message=field.querySelector(':scope > [data-field-error]');
+      if(!message){message=document.createElement('output');message.dataset.fieldError='';message.className='field-error';field.append(message);}
+      if(message.textContent!==hint.text)message.textContent=hint.text;
+    }
     field.querySelectorAll('[data-path-value], [data-preview-stage]').forEach(value=>value.dataset.valueError='true');
     if(hint.input){
       document.querySelector(`[data-preview-input-value="${CSS.escape(hint.input)}"]`)?.setAttribute('data-value-error','true');
@@ -3330,6 +3337,11 @@ function refreshPathObservations(operation) {
   });
 }
 
+function optionLabel(option) {
+  // Mixed-case literals can encode a format. Preserve their punctuation and case.
+  return /[a-z]/.test(option.name) && /[A-Z]/.test(option.name) ? option.name : inputLabel(option.name);
+}
+
 function optionsInput(operation, input, locator, value) {
   const choice = value || {};
   const selected = input.options.find(option => option.name === choice.option);
@@ -3341,7 +3353,7 @@ function optionsInput(operation, input, locator, value) {
         ${selected ? "" : "<option value=\"\" selected disabled>Choose an option</option>"}
         ${input.options.map(option => `
           <option value="${html(option.name)}" ${option.name === selected?.name ? "selected" : ""}>
-            ${html(inputLabel(option.name))}
+            ${html(optionLabel(option))}
           </option>`).join("")}
       </select>
       ${selected ? inputFields(operation, selected.inputs, [...locator, "inputs"]) : ""}
@@ -3870,13 +3882,24 @@ function programEditor(operation, input, locator, steps, scopeInputs, scopeBase)
   const action = input.program_role === "transform"
     ? "Add transform"
     : predicate ? "Continue matcher" : "Add value Step";
+  const values = steps.length > 0 && input.value_source && !predicate;
+  const previous = values && document.getElementById(id + "-values");
+  const rows = previous && previous.dataset.owner === operation.id ? [...previous.children] : [];
+  const expanded = rows.length === steps.length && rows.every((row,i) => row.dataset.use === steps[i].use)
+    ? rows.findIndex(row => row.querySelector(":scope > .stage-heading [aria-expanded=true]"))
+    : steps.findLastIndex(step => definitionOf(step.use).inputs.length);
   return `
-    <div class="program-list">
-      ${steps.map((step, index) => nestedStep(operation, input, locator, step, index, steps.length)).join("")}
+    ${values ? `<details class="value-compare" id="${html(id)}-compare" hidden data-sequence="${html(id)}-values"
+        data-path="${html(programPath(locator))}" data-missing="${html(input.value_source.missing_outcome || '')}">
+      <summary></summary><div class="value-cases"></div>
+    </details><div class="value-origin" tabindex="-1" data-source="${html(input.value_source.input)}"></div>` : ""}
+    <div class="program-list${values ? ' value-path' : ''}" id="${html(id)}-values" data-owner="${html(operation.id)}">
+      ${steps.map((step, index) => nestedStep(operation, input, locator, step, index, steps.length,
+        values ? index === expanded : undefined)).join("")}
     </div>
     <details class="program-add" id="${html(id)}-add"><summary>${predicate && steps.length && shape === 'boolean' ? 'Extend comparison' : action}</summary>
     <label class="program-search-label" for="${html(id)}-search">
-      <strong>${action}</strong>
+      <strong class="visually-hidden">${action}</strong>
       <span>${html(status)}</span>
     </label>
     <input type="search" id="${html(id)}-search" value="${html(queryAt(state.stepQueries, locator))}"
@@ -3893,7 +3916,7 @@ function additionalOutcomes(definition) {
   return (definition?.outcomes || []).filter(name => name !== definition.primary_outcome);
 }
 
-function nestedStep(operation, input, locator, step, index, size) {
+function nestedStep(operation, input, locator, step, index, size, expanded) {
   const definition = definitionOf(step.use);
   const outcomes = additionalOutcomes(definition).map(inputLabel);
   const previewInput = programPath(locator);
@@ -3901,25 +3924,48 @@ function nestedStep(operation, input, locator, step, index, size) {
   const choices = comparison ? matcherDefinitions(input.program_shape) : [];
   const settings = [...locator, index, "inputs"];
   const range = definition.text_range;
+  const more = expanded === undefined || range ? [] : definition.inputs.filter((field,i) =>
+    i > 0 && field.type === "options" && field.options.some(option => option.name === field.default && !option.inputs.length));
+  const changed = more.some(field => step.inputs?.[field.name] && step.inputs[field.name].option !== field.default);
   const fields = range ? `<div class="range-fields">
     ${inputFields(operation, definition.inputs.filter(field => range.includes(field.name)), settings, definition.inputs)}
     <small>Positions start at 0. Match 1 is first, -1 is last.</small>
     </div>${inputFields(operation, definition.inputs.filter(field => !range.includes(field.name)), settings, definition.inputs)}`
-    : inputFields(operation, definition.inputs, settings);
+    : !more.length ? inputFields(operation, definition.inputs, settings)
+    : inputFields(operation, definition.inputs.filter(field => !more.includes(field)), settings, definition.inputs)
+      + `<details class="stage-more" id="${html(inputId(settings))}-more" ${changed ? "open" : ""}>
+        <summary id="${html(inputId(settings))}-more-summary">${more.map(field => html(inputLabel(field.name))).join(", ")}</summary>
+        ${inputFields(operation, more, settings, definition.inputs)}</details>`;
+  const path = html(inputDiagnosticPath(operation.id,[...locator,index]));
+  const preview = `<span data-preview-input="${html(previewInput)}" data-preview-slot="${index}"></span>`;
+  const actions = comparison ? "" : orderedActions("nested", index, size, `data-program-locator="${locatorToken(locator)}"`);
+  if (expanded !== undefined) {
+    const id = html(inputId([...locator, index]));
+    const title = `<span class="stage-pin">${index+1}</span>${html(stepName(definition))}`;
+    return `<div class="nested-step value-step" data-use="${html(step.use)}" data-setting-path="${path}" tabindex="-1">
+      <div class="stage-heading">
+        ${fields ? `<button type="button" id="${id}-toggle" data-stage-toggle="${index}"
+            aria-controls="${id}-settings" aria-expanded="${expanded}">${title}</button>`
+          : `<strong>${title}</strong>`}
+        ${actions}
+      </div>
+      ${preview}
+      ${outcomes.length ? `<small>May return ${html(outcomes.join(", "))}</small>` : ""}
+      ${fields ? `<div class="stage-settings" id="${id}-settings" ${expanded ? "" : "hidden"}>${fields}</div>` : ""}
+    </div>`;
+  }
   return `
-    <div class="nested-step" data-setting-path="${html(inputDiagnosticPath(operation.id,[...locator,index]))}" tabindex="-1">
+    <div class="nested-step" data-setting-path="${path}" tabindex="-1">
       <div class="nested-step-summary">
         ${comparison ? `<select aria-label="Comparison" data-replace-comparison="${locatorToken(locator)}">
           ${choices.some(item => item.id === step.use) ? '' : `<option value="${html(step.use)}">${html(stepName(definition))}</option>`}
           ${choices.map(item => `<option value="${html(item.id)}" ${item.id === step.use ? 'selected' : ''}>${html(stepName(item))}</option>`).join('')}
         </select>` : `<span>${html(stepName(definition))}${outcomes.length
           ? ` <small>May return ${html(outcomes.join(", "))}</small>` : ""}</span>`}
-        <span data-preview-input="${html(previewInput)}" data-preview-slot="${index}">${
-          previewStage(operation, previewInput, index)
-        }</span>
+        ${preview}
         ${fields}
       </div>
-      ${comparison ? '' : orderedActions('nested', index, size, `data-program-locator="${locatorToken(locator)}"`)}
+      ${actions}
     </div>`;
 }
 
@@ -6506,7 +6552,36 @@ function exampleCoverage(encoded, project) {
   }).map(([id]) => id));
 }
 
-function renderPreview() {
+function showComparison(panel, stage) {
+  if (!panel?.open || panel.hidden || stage.getBoundingClientRect().bottom - panel.getBoundingClientRect().top
+      > document.querySelector("#inspector-content").clientHeight - 16) return false;
+  panel.scrollIntoView({block:"start", container:"nearest"});
+  return true;
+}
+
+// A rebuild removes the old comparison before the new recordings arrive.
+function visibleValueStage(content) {
+  if (!content.scrollTop && !content.querySelector(".value-compare[open], .value-step:focus-within")) return;
+  const settings = content.querySelectorAll(".stage-settings:not([hidden])");
+  if (!settings.length) return;
+  const viewport = content.getBoundingClientRect();
+  for (const stage of settings) {
+    const rect = stage.getBoundingClientRect();
+    if (rect.bottom <= viewport.top || rect.top >= viewport.bottom) continue;
+    const id = stage.id;
+    const top = rect.top - viewport.top;
+    const pending = stage.closest(".value-path").parentElement.querySelector(":scope > .value-compare[open][hidden]")?.id;
+    return () => {
+      const current = document.getElementById(id);
+      if (!current || current.hidden) return false;
+      if (pending && showComparison(document.getElementById(pending), current.parentElement)) return true;
+      content.scrollTop += current.getBoundingClientRect().top - content.getBoundingClientRect().top - top;
+      return true;
+    };
+  }
+}
+
+function renderPreview(restoreStage = visibleValueStage(document.querySelector("#inspector-content"))) {
   if(state.liveView)return;
   renderDockObservation();
   const operation = selectedOperation();
@@ -6533,16 +6608,91 @@ function renderPreview() {
     error.textContent=nodeIssues(operation.id).some(diagnostic=>diagnostic.message===message
       || diagnostic.node_name && diagnostic.message===diagnostic.node_name+': '+message) ? '' : message;
   }
-  document.querySelectorAll("[data-preview-slot]").forEach(slot => {
-    renderDockMarkup(slot, previewStage(
-      operation,
-      slot.dataset.previewInput,
-      Number(slot.dataset.previewSlot)
-    ));
-  });
+  const stages = Object.groupBy(state.preview?.step === operation.id ? state.preview.stages : [], item => item.input);
+  const stopped = new Set();
+  for (const panel of document.querySelectorAll(".value-compare")) {
+    const origin = panel.nextElementSibling;
+    const value = inputs.get(origin.dataset.source);
+    const recorded = stages[panel.dataset.path];
+    const match = recorded?.[0]?.value;
+    const missing = panel.dataset.missing && state.preview?.outcome === panel.dataset.missing;
+    if (missing || recorded?.length && !Object.hasOwn(recorded.at(-1), "value")) stopped.add(panel.dataset.path);
+    const pos = typeof value === "string" && typeof match === "string" && match ? value.indexOf(match) : -1;
+    const source = pos >= 0 && value.length <= 80 && value !== match && pos === value.lastIndexOf(match)
+      ? `<output>${html(value.slice(0,pos))}<mark>${html(match)}</mark>${html(value.slice(pos+match.length))}</output>`
+      : value !== undefined ? exampleValue(value)
+      : missing
+        ? `<output class="stopped">${html(inputLabel(panel.dataset.missing))}</output>` : "";
+    renderDockMarkup(origin, source);
+    renderValueComparison(panel);
+  }
+  for (const slot of document.querySelectorAll("[data-preview-slot]")) {
+    const path = slot.dataset.previewInput, index = Number(slot.dataset.previewSlot);
+    const value = previewStage(stages[path]?.[index], index);
+    renderDockMarkup(slot, value || (stopped.has(path) ? '<span class="skipped">Not run</span>' : ""));
+  }
   enableTextRanges(operation, inputs);
   refreshCandidateSelection();
   renderFieldDiagnostics(operation);
+  restoreStage?.();
+}
+
+function expandValueStage(stage, open = true) {
+  for (const row of stage.parentElement.children) {
+    const button = row.querySelector(":scope > .stage-heading [data-stage-toggle]");
+    if (!button) continue;
+    button.setAttribute("aria-expanded", String(open && row === stage));
+    row.querySelector(":scope > .stage-settings").hidden = !open || row !== stage;
+  }
+}
+
+function renderValueComparison(panel) {
+  const sequence = document.getElementById(panel.dataset.sequence);
+  const examples = state.previewCases.length ? state.traceCases.filter(item => item.projection?.id === sequence.dataset.owner) : [];
+  panel.hidden = !examples.length;
+  if (panel.hidden) return;
+  const labels = [...sequence.children].map(row => stepName(definitionOf(row.dataset.use)));
+  const rows = examples.map(example => {
+    const visits = recordedStepVisits(example).map(visit => ({
+      missing: visit.outcome === panel.dataset.missing,
+      stages: visit.stages.filter(stage => stage.input === panel.dataset.path)
+    }));
+    return {example, visits, complete: visits.every(({stages}) =>
+      stages.length === labels.length && stages.every(stage => Object.hasOwn(stage, "value")))};
+  });
+  const complete = rows.filter(row => row.complete).length;
+  const marks = rows.length > 8 ? "" : rows.map(row => `<i class="${row.complete ? "ready" : "stopped"}"></i>`).join("");
+  renderDockMarkup(panel.querySelector("summary"), `<span>Compare</span>
+    <span class="case-marks" aria-hidden="true">${marks}</span>${complete} of ${rows.length} with output`);
+  if (!panel.open) return;
+  const selected = selectedExampleId();
+  const byName = Object.groupBy(examples, example => example.name);
+  const compact = labels.length <= 2 && rows.every(row => row.visits.length === 1);
+  const header = compact ? `<div class="case-heading" aria-hidden="true"><span>Example</span>
+    ${labels.map(name => `<span>${html(name)}</span>`).join("")}</div>` : "";
+  renderDockMarkup(panel.querySelector(".value-cases"), header + rows.map(({example, visits, complete}) =>
+    `<button type="button" data-value-example="${html(example.id)}" aria-pressed="${example.id === selected}">
+      <strong class="${complete ? 'ready' : 'stopped'}">${html(example.name)}${byName[example.name].length > 1
+        ? ` (${html(example.trigger)} #${Number(example.index)+1})` : ""}</strong>
+      ${visits.map(({missing, stages}, index) => `<span class="case-track">
+        ${visits.length > 1 ? `<small>Visit ${index+1}</small>` : ""}
+        ${labels.map((label, i) => {
+          const stage = stages[i];
+          const value = stage && Object.hasOwn(stage, "value");
+          const status = stage?.status || (!i && missing && panel.dataset.missing);
+          const text = value ? comparisonValue(stage.value) : status ? inputLabel(status) : "Not run";
+          return `<span class="${value ? 'returned' : status ? 'stopped' : 'skipped'}" title="${html(label)}">
+            <small>${html(label)}</small><span>${html(text)}</span></span>`;
+        }).join("")}
+      </span>`).join("")}
+    </button>`).join(""));
+}
+
+function comparisonValue(value) {
+  if (Array.isArray(value)) return "Array (" + value.length + ")";
+  if (plainObject(value)) return "Object (" + Object.keys(value).length + " fields)";
+  if (typeof value !== "string" || !value.trim()) return previewValue(value);
+  return value.length > 80 ? value.slice(0,77) + "..." : value;
 }
 
 function enableTextRanges(operation, inputs) {
@@ -6831,9 +6981,7 @@ function exampleValue(value, attributes = "", expandable = true) {
       <output ${attributes}>${html(source)}</output></details>` : `<output>${html(summary)}</output>`;
 }
 
-function previewStage(operation, input, index) {
-  const preview = state.preview?.step === operation.id ? state.preview : null;
-  const stage = preview?.stages.filter(candidate => candidate.input === input)[index];
+function previewStage(stage, index) {
   if (!stage) {
     return "";
   }
@@ -7896,6 +8044,10 @@ document.addEventListener('toggle', event => {
 document.querySelector('#live-source-selection').addEventListener('submit',event=>{event.preventDefault();if(state.liveCandidate)void connectLive(state.liveCandidate,document.querySelector('#live-source-path').value.trim());});
 document.querySelector('#live-connections').addEventListener('close',()=>{state.liveController?.abort();state.restoreCommand=null;});
 
+document.addEventListener("toggle", event => {
+  if (event.target.matches("details.value-compare[open]")) renderValueComparison(event.target);
+}, true);
+
 document.addEventListener("click", event => {
   if (event.target.closest('#creator-retry')) { window.location.reload(); return; }
   const target = event.target;
@@ -8379,6 +8531,33 @@ document.addEventListener("click", event => {
       parseToken(removePredicateButton.dataset.conditionLocator),
       Number(removePredicateButton.dataset.removePredicate)
     );
+    return;
+  }
+  const stageToggle = target.closest("[data-stage-toggle]");
+  if (stageToggle) {
+    expandValueStage(stageToggle.closest(".value-step"), stageToggle.getAttribute("aria-expanded") !== "true");
+    return;
+  }
+  const exampleRow = target.closest("[data-value-example]");
+  if (exampleRow) {
+    const example = state.traceCases.find(item => item.id === exampleRow.dataset.valueExample);
+    if (!example) return;
+    const panelId = exampleRow.closest("details").id;
+    const owner = state.selection.id;
+    void selectExample(Number(example.index), node(example.trigger) || {id:example.trigger}).then(() => {
+      if (state.selection.id !== owner || selectedExampleId() !== example.id) return;
+      const panel = document.getElementById(panelId);
+      if (!panel?.open || panel.hidden) return;
+      const sequence = document.getElementById(panel.dataset.sequence);
+      const stage = sequence?.querySelector("[data-preview-stage][data-no-value]")?.closest(".value-step")
+        || (sequence?.querySelector("[data-preview-stage]") ? sequence.lastElementChild : panel.nextElementSibling);
+      if (!stage) return;
+      const button = stage.querySelector(".stage-heading [data-stage-toggle]");
+      if (button) expandValueStage(stage);
+      const target = button || stage;
+      target.focus({preventScroll:true});
+      if (!showComparison(panel, stage)) target.scrollIntoView({block:"center", container:"nearest"});
+    });
     return;
   }
   const addNestedButton = target.closest("[data-add-nested]");

@@ -179,7 +179,34 @@ final class PrimitiveGeneratedApplications implements AutoCloseable {
         final String berlin = "{\"zone\":\"Europe/Berlin\"}";
         final String shifted = "\"2024-02-29T23:30:00.123-03:00\"";
         final String utc = "{\"zone\":\"UTC\"}";
+        final String dotted = """
+                {"output_format":{"option":"dd.MM.yyyy","inputs":{}}}
+                """;
         return List.of(
+                new Transformation("text.to-date", dotted, "\"2024-02-29\"", "\"29.02.2024\""),
+                new Transformation("text.to-date", dotted, "\"03/04/2025\"", "\"kept\""),
+                new Transformation("text.to-date", dotted, "\"03-04-2025\"", "\"kept\""),
+                new Transformation("text.to-date", dotted, "\"2024-02-30\"", "\"kept\""),
+                new Transformation("text.to-date", dotted, "\"0\"", "\"01.01.1970\""),
+                new Transformation("number.to-date", dotted, "-1", "\"31.12.1969\""),
+                new Transformation("text.to-date", """
+                        {"output_format":{"option":"yyyyMMdd","inputs":{}},"zone":"UTC"}
+                        """, shifted, "\"20240301\""),
+                new Transformation("text.to-date", """
+                        {"output_format":{"option":"dd/MM/yyyy","inputs":{}},"date_order":{"option":"month_first","inputs":{}}}
+                        """, "\"03/04/2025\"", "\"04/03/2025\""),
+                new Transformation("text.to-date", """
+                        {"output_format":{"option":"MM/dd/yyyy","inputs":{}}}
+                        """, "\"29.02.2024\"", "\"02/29/2024\""),
+                new Transformation("text.to-date", """
+                        {"output_format":{"option":"yyyyMMdd","inputs":{}},"fallback":"pending"}
+                        """, "\"2025-02-29\"", "\"pending\""),
+                new Transformation("number.to-date", """
+                        {"output_format":{"option":"custom","inputs":{"pattern":"yyyy/MM/dd"}},"unit":{"option":"seconds","inputs":{}}}
+                        """, "1704067200", "\"2024/01/01\""),
+                new Transformation("text.to-date", """
+                        {"output_format":{"option":"custom","inputs":{"pattern":"d.M.uuuu"}}}
+                        """, "\"2025-02-03\"", "\"3.2.2025\""),
                 new Transformation("number.to-date", "{}", "-1", "\"1969-12-31\""),
                 new Transformation("number.to-time", "{}", "-1", "\"23:59:59.999\""),
                 new Transformation("number.to-time", seconds, "1.023", "\"00:00:01.023\""),

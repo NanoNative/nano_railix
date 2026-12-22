@@ -161,7 +161,7 @@ Source absence and type mismatches retain the normal host and contract rules.
 | --- | --- | --- | --- | --- | --- |
 | Done | `text.to-number` | F | STRING -> NUMBER | Optional `fallback:NUMBER` | Accept only bounded JSON numbers, without surrounding whitespace |
 | Done | `text.to-boolean` | F | STRING -> BOOLEAN | Optional `fallback:BOOLEAN` | Accept only exact lowercase `true` and `false` |
-| Done | `text.to-date`, `number.to-date` | F | STRING or NUMBER -> STRING | Unit, zone, optional text date order and fallback | ISO date. Accept ISO dates, `dd.MM.uuuu` or explicit day-first or month-first slash dates. |
+| Done | `text.to-date`, `number.to-date` | F | STRING or NUMBER -> STRING | Output format, unit, zone, optional text date order and fallback | Accept ISO dates, `dd.MM.uuuu` or explicit day-first or month-first slash dates. |
 | Done | `text.to-time`, `number.to-time` | F | STRING or NUMBER -> STRING | Unit, zone, optional fallback | `HH:mm:ss.SSS`. A local clock needs no date. A date alone has no time. |
 | Done | `text.to-timestamp`, `number.to-timestamp` | F | STRING or NUMBER -> NUMBER | Unit, optional text source zone and fallback | Signed 64-bit epoch milliseconds. A local date-time needs a zone. |
 | Done | `number.to-text` | T | NUMBER -> STRING | none | canonical plain JSON number; no exponent or redundant trailing zero |
@@ -173,6 +173,12 @@ Source absence and type mismatches retain the normal host and contract rules.
 | Planned | `text.parse-json` | F | STRING -> ANY | none | explicit bounded JSON normalization; nested values and exact decimals are retained; malformed input is `invalid` |
 | Planned | `text.parse-yaml` | F | STRING -> ANY | none | explicit bounded YAML normalization; nested values and exact decimals are retained; malformed input is `invalid` |
 | Planned | `text.parse-xml` | F | STRING -> ANY | none | explicit bounded XML normalization; nested values and exact decimals are retained; malformed input is `invalid` |
+
+To Date applies `output_format` after resolving the date and zone. The default `ISO` keeps
+`2025-04-03`. Choose `dd.MM.yyyy`, `dd/MM/yyyy`, `MM/dd/yyyy`, `yyyyMMdd` or `custom`
+with a numeric `pattern` like `d.M.yyyy`. Include one year (`yyyy` or `uuuu`), month (`M`
+or `MM`) and day (`d` or `dd`). Separate them with a dot, slash, space, underscore,
+hyphen or nothing. Output settings never change input recognition or reformat a fallback.
 
 Numbers and decimal text represent epoch milliseconds by default. Choose seconds explicitly.
 Numeric instants default to UTC. ISO date-times keep their offset unless a display zone is set.
