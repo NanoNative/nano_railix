@@ -260,7 +260,7 @@ final class RailixCreatorConfigurationBrowserIT extends RailixCreatorBrowserSupp
     @ParameterizedTest
     @ValueSource(strings = {"typing", "focused", "focused-apply", "queued", "reversal", "reset", "queued-rejection"})
     void newerConfigurationEditsSurviveTheirOwnSaveAcknowledgments(final String scenario) throws Exception {
-        openProject(CreatorConfigurationE2eTest.configuredProject("\"A\""));
+        openRunningProject(CreatorConfigurationE2eTest.configuredProject("\"A\""));
         openConfiguration();
         final var held = holdNextConfigurationSave();
         try {
@@ -309,7 +309,7 @@ final class RailixCreatorConfigurationBrowserIT extends RailixCreatorBrowserSupp
 
     @Test
     void rejectedConfigurationSavesKeepNewerDraftsCorrectable() throws Exception {
-        openProject(CreatorConfigurationE2eTest.configuredProject("\"A\""));
+        openRunningProject(CreatorConfigurationE2eTest.configuredProject("\"A\""));
         openConfiguration();
         final var held = holdNextConfigurationSave();
         try {
@@ -359,7 +359,7 @@ final class RailixCreatorConfigurationBrowserIT extends RailixCreatorBrowserSupp
     @ParameterizedTest
     @ValueSource(strings = {"before-save", "after-save", "queued-after-save"})
     void externalChangesStillConflictAcrossConfigurationAcknowledgments(final String scenario) throws Exception {
-        openProject(CreatorConfigurationE2eTest.configuredProject("\"A\""));
+        openRunningProject(CreatorConfigurationE2eTest.configuredProject("\"A\""));
         openConfiguration();
         final var held = new ArrayList<Route>();
         final var accepted = new LinkedHashMap<Route, APIResponse>();

@@ -6700,6 +6700,12 @@ abstract class RailixCreatorBrowserSupport {
 
 
     void openProject(final String source) {
+        openRunningProject(source);
+        awaitScene();
+        page.locator("#world-map").waitFor();
+    }
+
+    void openRunningProject(final String source) {
         final String response = (String) page.evaluate("""
                 source => fetch('/api/project', {
                   method: 'POST',
@@ -6715,8 +6721,6 @@ abstract class RailixCreatorBrowserSupport {
         assertThat(page.locator("#build-state").textContent())
                 .as("Creator state; browser errors: %s; inspector: %s", pageErrors, page.locator("#inspector").textContent())
                 .isEqualTo("Running");
-        awaitScene();
-        page.locator("#world-map").waitFor();
     }
 
     static void copyTree(final Path source, final Path target) throws IOException {
