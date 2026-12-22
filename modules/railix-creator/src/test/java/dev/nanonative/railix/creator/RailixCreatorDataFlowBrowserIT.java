@@ -475,6 +475,39 @@ final class RailixCreatorDataFlowBrowserIT extends RailixCreatorBrowserSupport {
 
     @Test
     @Tag("responsive")
+    void dateOutputFormatChangesTheResultWithoutReinterpretingTheSource() throws Exception {
+        preparePrimitiveSearch("{\"payload\":{\"value\":\" 2025-04-03 \"}}", "trim");
+        page.locator("#steps-options [data-add-nested='text.trim']").click();
+        waitForText("#build-state", "Running");
+        fillStepSearch("#steps-search", "toDate");
+        page.locator("#steps-options [data-add-nested='text.to-date']").click();
+        final var result = page.locator("[data-preview-stage='1']");
+        assertThat(result).hasText("\"2025-04-03\"");
+        final var format = page.locator("#steps-1-output-format-option");
+        assertThat(format).hasValue("ISO");
+        format.selectOption(new com.microsoft.playwright.options.SelectOption().setLabel("dd.MM.yyyy"));
+        assertThat(result).hasText("\"03.04.2025\"");
+        org.assertj.core.api.Assertions.assertThat(format.boundingBox().width)
+                .as("space for dd.MM.yyyy beside the dropdown arrow").isGreaterThanOrEqualTo(160);
+        format.selectOption("custom");
+        final var pattern = page.locator("#steps-1-output-format-pattern-value");
+        pattern.fill("HH:mm");
+        pattern.press("Tab");
+        assertThat(page.locator("#steps-1-output-format-pattern-error")).containsText("yyyy");
+        pattern.fill("yyyy_MM_dd");
+        pattern.press("Tab");
+        assertThat(result).hasText("\"2025_04_03\"");
+        page.locator(".nested-step").last().scrollIntoViewIfNeeded();
+        page.screenshot(new Page.ScreenshotOptions().setPath(Files.createDirectories(Path.of("target", "screenshots"))
+                .resolve("date-format-" + page.viewportSize().width + ".png")));
+        page.reload();
+        waitForText("#build-state", "Running");
+        org.assertj.core.api.Assertions.assertThat(runResult()).isEqualTo(RailixValue.string("2025_04_03"));
+        org.assertj.core.api.Assertions.assertThat(pageErrors).isEmpty();
+    }
+
+    @Test
+    @Tag("responsive")
     void timeSelectionShowsMillisecondsAndAcceptsAnExplicitOffset() {
         preparePrimitiveSearch("{\"payload\":{\"value\":1.023}}", "toTime");
         assertThat(page.locator("#steps-options [data-add-nested='text.to-time']")).hasCount(0);

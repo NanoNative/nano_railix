@@ -370,9 +370,9 @@ public final class PrimitiveStepHandlers {
         }
     }
 
-    /** Projects an instant or a calendar date onto an ISO date. */
+    /** Formats an instant or a calendar date, defaulting to ISO. */
     public static final class ToDate {
-        /** Returns the date in the selected zone, or the source's date when no zone was supplied. */
+        /** Formats the date in the selected zone, or the source's date when no zone was supplied. */
         public static StepResult process(final StepInput configuration, final StepInput input) {
             return Temporal.DATE.convert(configuration, input);
         }
@@ -401,6 +401,7 @@ public final class PrimitiveStepHandlers {
         private static final DateTimeFormatter DOTTED = strict("dd.MM.uuuu");
         private static final DateTimeFormatter DAY_FIRST = strict("dd/MM/uuuu");
         private static final DateTimeFormatter MONTH_FIRST = strict("MM/dd/uuuu");
+        private static final DateTimeFormatter COMPACT = strict("uuuuMMdd");
         private static final DateTimeFormatter DATE_TIME = new DateTimeFormatterBuilder()
                 .append(DateTimeFormatter.ISO_LOCAL_DATE_TIME).optionalStart().appendOffsetId().optionalEnd()
                 .toFormatter(Locale.ROOT).withResolverStyle(ResolverStyle.STRICT);
@@ -423,7 +424,7 @@ public final class PrimitiveStepHandlers {
                     final boolean seconds = configuration.option("unit").equals("seconds");
                     final long millis = (seconds ? count.scaleByPowerOfTen(3) : count).longValueExact();
                     if (this == TIMESTAMP) return value(RailixValue.number(millis));
-                    return project(LocalDateTime.ofInstant(Instant.ofEpochMilli(millis), zone.orElse(ZoneOffset.UTC)));
+                    return project(configuration, LocalDateTime.ofInstant(Instant.ofEpochMilli(millis), zone.orElse(ZoneOffset.UTC)));
                 }
 
                 final String raw = text(source);
@@ -437,7 +438,7 @@ public final class PrimitiveStepHandlers {
                                 case "month_first" -> MONTH_FIRST;
                                 default -> DateTimeFormatter.ISO_LOCAL_DATE;
                             };
-                    return value(RailixValue.string(LocalDate.parse(raw, format).toString()));
+                    return date(configuration, LocalDate.parse(raw, format));
                 }
 
                 final var parsed = DATE_TIME.parse(raw);
@@ -446,20 +447,33 @@ public final class PrimitiveStepHandlers {
                 final ZoneOffset offset = parsed.query(TemporalQueries.offset());
                 if (offset != null) {
                     if (this == TIMESTAMP) return value(RailixValue.number(local.toInstant(offset).toEpochMilli()));
-                    return project(zone.isPresent() ? LocalDateTime.ofInstant(local.toInstant(offset), zone.get()) : local);
+                    return project(configuration, zone.isPresent() ? LocalDateTime.ofInstant(local.toInstant(offset), zone.get()) : local);
                 }
-                if (zone.isEmpty()) return this == TIMESTAMP ? invalid(input) : project(local);
+                if (zone.isEmpty()) return this == TIMESTAMP ? invalid(input) : project(configuration, local);
                 final List<ZoneOffset> offsets = zone.get().getRules().getValidOffsets(local);
                 if (offsets.size() != 1) return invalid(input);
                 return this == TIMESTAMP ? value(RailixValue.number(local.toInstant(offsets.getFirst()).toEpochMilli()))
-                        : project(local);
+                        : project(configuration, local);
             } catch (final DateTimeException | ArithmeticException | NumberFormatException invalid) {
                 return invalid(input);
             }
         }
 
-        StepResult project(final LocalDateTime local) {
-            return value(RailixValue.string(this == DATE ? local.toLocalDate().toString() : CLOCK.format(local)));
+        StepResult project(final StepInput configuration, final LocalDateTime local) {
+            return this == DATE ? date(configuration, local.toLocalDate()) : value(RailixValue.string(CLOCK.format(local)));
+        }
+
+        static StepResult date(final StepInput configuration, final LocalDate date) {
+            final String result = switch (configuration.option("output_format")) {
+                case "dd.MM.yyyy" -> DOTTED.format(date);
+                case "dd/MM/yyyy" -> DAY_FIRST.format(date);
+                case "MM/dd/yyyy" -> MONTH_FIRST.format(date);
+                case "yyyyMMdd" -> COMPACT.format(date);
+                case "custom" -> strict(configuration.selected("output_format").string("pattern")
+                        .replace("yyyy", "uuuu")).format(date);
+                default -> date.toString();
+            };
+            return value(RailixValue.string(result));
         }
 
         static StepResult clock(final LocalTime time, final StepInput input) {

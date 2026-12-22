@@ -291,9 +291,18 @@ public final class PrimitiveSteps {
         final String prefix = source == ValueShape.STRING ? "text" : "number";
         final var definition = StepDefinition.named(prefix + ".to-" + name, "1")
                 .transform(source, result)
-                .searchTerms("to" + name, "epoch")
-                .input("unit", Input.options(Input.option("milliseconds"), Input.option("seconds"))
-                        .defaultOption("milliseconds"));
+                .searchTerms("to" + name, "epoch");
+        if (name.equals("date")) {
+            definition.input("output_format", Input.options(
+                    Input.option("ISO"), Input.option("dd.MM.yyyy"), Input.option("dd/MM/yyyy"),
+                    Input.option("MM/dd/yyyy"), Input.option("yyyyMMdd"),
+                    Input.option("custom").input("pattern", Input.json(ValueShape.STRING)
+                            .defaultValue(RailixValue.string("yyyy/MM/dd"))
+                            .validation(String.class, PrimitiveSteps::validateDatePattern))
+            ).defaultOption("ISO"));
+        }
+        definition.input("unit", Input.options(Input.option("milliseconds"), Input.option("seconds"))
+                .defaultOption("milliseconds"));
         if (source == ValueShape.STRING && name.equals("date")) {
             definition.input("date_order", Input.options(Input.option("unambiguous"), Input.option("day_first"),
                     Input.option("month_first")).defaultOption("unambiguous"));
@@ -310,6 +319,14 @@ public final class PrimitiveSteps {
         }
         return definition.input("fallback", Input.json(result).optional())
                 .outcome("invalid").implementation(implementation);
+    }
+
+    static Optional<String> validateDatePattern(final String pattern) {
+        final String part = "(?:yyyy|uuuu|MM?|dd?)";
+        if (pattern.length() <= 10 && pattern.matches(part + "(?:[-./ _]?" + part + "){2}")
+                && pattern.contains("d") && pattern.contains("M")
+                && (pattern.contains("yyyy") || pattern.contains("uuuu"))) return Optional.empty();
+        return Optional.of("Use yyyy, MM and dd once each, for example yyyy/MM/dd.");
     }
 
     private static StepDefinition utcMillis() {

@@ -1631,6 +1631,11 @@ body[data-reduced-motion=true] *, body[data-reduced-motion=true] *::before, body
   padding: 8px 0 8px 12px;
 }
 
+@container inspector (max-width: 380px) {
+  .nested-step:has(> .row-actions [data-move-nested]) { grid-template-columns: minmax(0, 1fr); }
+  .nested-step > .row-actions { justify-self: end; }
+}
+
 @container inspector (max-width: 560px) {
   .world-ports:has(button:nth-child(3)) button { padding-inline: 4px; }
   .world-ports:has(button:nth-child(3)) .hud-symbol { display: none; }

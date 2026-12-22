@@ -1875,7 +1875,7 @@ function configuredSummary(operation, inputs, base) {
     } else if (input.type === "options") {
       const option = input.options.find(candidate => candidate.name === value?.option);
       if (option) {
-        summary.options.push(inputLabel(option.name));
+        summary.options.push(optionLabel(option));
         mergeSummary(summary, configuredSummary(operation, option.inputs, [...locator, "inputs"]));
       }
     } else if (input.type === "candidates") {
@@ -3330,6 +3330,11 @@ function refreshPathObservations(operation) {
   });
 }
 
+function optionLabel(option) {
+  // Mixed-case literals can encode a format. Preserve their punctuation and case.
+  return /[a-z]/.test(option.name) && /[A-Z]/.test(option.name) ? option.name : inputLabel(option.name);
+}
+
 function optionsInput(operation, input, locator, value) {
   const choice = value || {};
   const selected = input.options.find(option => option.name === choice.option);
@@ -3341,7 +3346,7 @@ function optionsInput(operation, input, locator, value) {
         ${selected ? "" : "<option value=\"\" selected disabled>Choose an option</option>"}
         ${input.options.map(option => `
           <option value="${html(option.name)}" ${option.name === selected?.name ? "selected" : ""}>
-            ${html(inputLabel(option.name))}
+            ${html(optionLabel(option))}
           </option>`).join("")}
       </select>
       ${selected ? inputFields(operation, selected.inputs, [...locator, "inputs"]) : ""}
