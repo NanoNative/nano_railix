@@ -605,6 +605,17 @@ contributes to compatibility. An Example counts as covered for a field only when
 present in all its relevant visits; conflicting visit types remain incompatible with a specific
 typed input. Incomplete visit recordings cannot supply inferred bindings. These aggregate checks
 are separate from the existing selected-Example preview of the last visit.
+
+For a Steps input with a value source, Configure shows the recorded input and each
+transformation's result. Its settings open in place. Compare counts an Example only
+when every recorded visit produced a value at every stage. A missing source, a Step
+outcome such as Invalid, and a later stage that did not run remain distinct. Selecting
+a row follows the last visit to the first stopped stage or the final result. Keep
+the comparison visible alongside that stage when both fit. Later stages show
+Not run only when the recording confirms an earlier stop. Rebuilding
+keeps the edited stage in view and preserves keyboard focus on surviving controls.
+Viewing these values never changes the project. Installed and built-in providers share this UI.
+
 Picker filtering and insertion use the same mapping calculation. Step choices must use observations
 matching the current application build, Example revision and insertion point.
 
