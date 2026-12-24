@@ -871,7 +871,7 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
         page.keyboard().press("Escape");
         finishScene(page.waitForResponse(response -> response.url().contains("focus=shared"),
                 () -> page.evaluate("() => {state.world.focus('shared',1);return true;}")));
-        page.waitForFunction("() => document.querySelector('#graph').dataset.cameraMoving==='false'");
+        page.waitForFunction("() => Number(document.querySelector('#graph').dataset.sceneScale) === 1 && document.querySelector('#graph').dataset.cameraMoving === 'false'");
         final Object original=page.evaluate("async () => (await (await fetch('/api/project')).json()).project");
         if (shared) clickSharedApproach("shared");
         else {
