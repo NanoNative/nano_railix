@@ -1481,6 +1481,7 @@ final class RailixCreatorRoutingBrowserIT extends RailixCreatorBrowserSupport {
         clickOverview("#add-next-step");
         page.locator("#step-search").fill("source labels");
         page.locator("[data-add-step='test.source-labels']").click();
+        choosePayloadField();
         page.locator("[data-add-candidate='primary']").click();
         assertThat(page.locator("#cases-0-option option").allTextContents().stream().map(String::strip).toList())
                 .containsExactly("Primary: Enter a fixed value", "Secondary: Enter a fixed value");
@@ -2376,7 +2377,7 @@ final class RailixCreatorAuthoringBrowserIT extends RailixCreatorBrowserSupport 
     }
 
     @Test
-    void graphTargetResetFollowsTheCurrentSourcePath() {
+    void updateAFieldTogetherAndResetASeparateDestination() {
         addTrigger();
         chooseCustomPathFor("target", "payload");
         waitForText("#build-state", "Built");
@@ -2387,26 +2388,37 @@ final class RailixCreatorAuthoringBrowserIT extends RailixCreatorBrowserSupport 
                 "{\"first\":\"E\",\"second\":\"F\"}"
         );
         waitForText("#build-state", "Built");
+        chooseExampleIndex(0);
         openInspectorTab("inspect");
         clickOverview("#add-next-step");
         page.locator("#step-search").fill("lowercase");
         page.locator("[data-add-step='text.lowercase']").click();
-        waitForText("#build-state", "Built");
-        openInspectorTab("inspect");
+        page.locator("[data-pick-field] span:text-is('first')").click();
+        final var result = page.locator("[data-preview-output=value]");
+        final var source = page.locator("[data-input-name=source] .path-button");
+        final var target = page.locator("[data-input-name=target] .path-button");
+        PlaywrightAssertions.assertThat(result).hasText("\"a\"");
+        source.click();
+        page.locator("[data-path-part=second]").click();
+        PlaywrightAssertions.assertThat(page.locator("#apply-path")).hasText("Update this field");
+        page.locator("#apply-path").click();
+        PlaywrightAssertions.assertThat(result).hasText("\"b\"");
+        PlaywrightAssertions.assertThat(source).containsText("second");
+        PlaywrightAssertions.assertThat(target).hasText("Write elsewhere");
+        page.locator("#editor-undo").click();
+        PlaywrightAssertions.assertThat(source).containsText("first");
+        PlaywrightAssertions.assertThat(result).hasText("\"a\"");
+        page.locator("#editor-redo").click();
+        PlaywrightAssertions.assertThat(source).containsText("second");
+        PlaywrightAssertions.assertThat(result).hasText("\"b\"");
 
-        choosePath("source", "payload", "second");
-        waitForText("#build-state", "Built");
-
-        assertThat(page.locator("[data-input-name='target'] .path-button").textContent())
-                .contains("context", "payload", "first");
-        page.locator("[data-input-name='target'] .path-button").click();
-        assertThat(page.locator(".path-actions [data-reset-input]").isEnabled()).isTrue();
-
+        choosePath("target", "payload", "first");
+        PlaywrightAssertions.assertThat(target).containsText("first");
+        PlaywrightAssertions.assertThat(result).hasText("\"b\"");
+        target.click();
         page.locator(".path-actions [data-reset-input]").click();
-        waitForText("#build-state", "Built");
-
-        assertThat(page.locator("[data-input-name='target'] .path-button").textContent())
-                .contains("context", "payload", "second");
+        PlaywrightAssertions.assertThat(target).hasText("Write elsewhere");
+        PlaywrightAssertions.assertThat(result).hasText("\"b\"");
     }
 
     @Test
@@ -2692,8 +2704,8 @@ final class RailixCreatorAuthoringBrowserIT extends RailixCreatorBrowserSupport 
         assertThat(page.locator(".step-node").textContent()).contains("Lowercase");
         assertThat(page.locator("[data-input-name='source'] .path-button").textContent())
                 .contains("context", "payload", "text");
-        assertThat(page.locator("[data-input-name='target'] .path-button").textContent())
-                .contains("context", "payload", "text");
+        assertThat(page.locator("[data-input-name='target'] .path-button").textContent().trim())
+                .isEqualTo("Write elsewhere");
         assertThat(page.evaluate("""
                 async () => {
                   const project = (await (await fetch('/api/project')).json()).project;
@@ -5546,6 +5558,7 @@ final class RailixCreatorDataWorkbenchBrowserIT extends RailixCreatorBrowserSupp
         assertThat(page.locator("#step-search").evaluate("input => input === document.activeElement"))
                 .isEqualTo(true);
         page.locator("[data-add-step='value.to-json']").click();
+        choosePayloadField();
         waitForText("#build-state", "Built");
         openInspectorTab("inspect");
         page.locator("#preview-source").waitFor();
@@ -6856,6 +6869,10 @@ abstract class RailixCreatorBrowserSupport {
             openInspectorTab("overview");
             page.locator("[data-inspector-mode=inspect]").click();
         }
+    }
+
+    void choosePayloadField() {
+        page.locator("[data-pick-field] > span > span:only-child:text-is('payload')").click();
     }
 
     void choosePath(final String target, final String... parts) {

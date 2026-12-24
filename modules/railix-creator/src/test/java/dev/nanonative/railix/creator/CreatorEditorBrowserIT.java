@@ -2,6 +2,7 @@ package dev.nanonative.railix.creator;
 
 import com.microsoft.playwright.Route;
 import com.microsoft.playwright.Page;
+import com.microsoft.playwright.assertions.LocatorAssertions;
 import dev.nanonative.railix.core.value.RailixValue;
 import dev.nanonative.railix.core.value.RailixJson;
 import org.junit.jupiter.api.Test;
@@ -1551,7 +1552,11 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
         openInspectorTab("inspect");
         page.waitForFunction("() => state.traceStep?.id === 'matched'");
         page.setViewportSize(320, 360);
-        page.locator("#field-path").click();
+        final var field = page.locator("#field-path");
+        field.scrollIntoViewIfNeeded();
+        com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat(field)
+                .isInViewport(new LocatorAssertions.IsInViewportOptions().setRatio(1));
+        field.click();
         page.locator("[data-path-depth='0']").click();
         for (final String part : List.of("payload", "customer_account", "delivery_request", "shipping_preferences",
                 "address_details", "regional_settings", "contact_details", "name")) {
@@ -1564,6 +1569,7 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
                   .find(node => node.id==='matched').inputs.field
                 """)).isEqualTo(List.of("context", "payload", "customer_account", "delivery_request", "shipping_preferences",
                 "address_details", "regional_settings", "contact_details", "name"));
+        assertThat(field.evaluate("button => button.scrollWidth <= button.clientWidth")).isEqualTo(true);
         page.screenshot(new Page.ScreenshotOptions().setPath(Files.createDirectories(
                 Path.of("target/review-stability")).resolve("path-short-screen.png")));
         assertThat(pageErrors).isEmpty();
@@ -2342,9 +2348,8 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
         }
 
         assertThat(page.locator("[data-inspector-mode=inspect]").getAttribute("class")).contains("active");
-        assertThat(page.locator("[data-input-name=source]").textContent()).contains("Read from", "payload", "text");
-        assertThat(page.locator("[data-input-name=target]").textContent())
-                .contains("Store value at", "Replaces the source field");
+        assertThat(page.locator("[data-input-name=source]").textContent()).contains("Update field", "payload", "text");
+        assertThat(page.locator("[data-input-name=target]").textContent()).contains("Write elsewhere");
         page.waitForFunction("() => document.querySelector('[data-preview-output=value]')?.textContent === '\"railix\"'");
         assertThat(page.locator("[data-preview-input-value=value]").textContent()).isEqualTo("\"RAILIX\"");
         assertThat(page.locator("#graph").getAttribute("data-renderer")).isEqualTo("canvas");
@@ -2491,6 +2496,7 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
         clickOverview("#add-next-step");
         page.locator("#step-search").fill("http client");
         page.locator("[data-add-step='railix.http.client']").click();
+        choosePayloadField();
         waitForText("#build-state", "Not built");
 
         assertThat(applicationPid()).isEqualTo(before);
@@ -2561,6 +2567,7 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
         });
         try {
             page.locator("[data-add-step='test.startup-log']").click();
+            choosePayloadField();
             if (recovery.equals("during")) {
                 page.waitForCondition(() -> !held.isEmpty());
                 presentationName().fill("Retried Step");
@@ -4889,7 +4896,7 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     @Tag("responsive")
     void overviewShowsRealInputAndOutputWithoutEditingTheStep() {
         addGraphPrimitive("\"RAILIX\"", "lowercase", "text.lowercase");
-        page.locator("[data-input-name='target'] [data-path-value='after']").waitFor();
+        page.locator("[data-preview-output=value]").waitFor();
         openInspectorTab("overview");
         com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat(page.locator("#selection-evidence [data-context-change='payload.value']"))
                 .containsText("RAILIX");
@@ -5302,13 +5309,12 @@ final class CreatorEditorBrowserIT extends RailixCreatorBrowserSupport {
     @Tag("responsive")
     void sourceAndTargetShowTheBuiltExamplesValuesAtTheirFields() throws Exception {
         addGraphPrimitive("\"RAILIX\"", "lowercase", "text.lowercase");
-        page.locator("[data-input-name='target'] [data-path-value='after']").waitFor();
+        page.locator("[data-input-name='source'] [data-path-value='after']").waitFor();
 
+        assertThat(page.locator("#preview-values [data-path-value=before]").count()).isEqualTo(1);
         assertThat(page.locator("[data-input-name='source'] [data-path-value='before']").textContent())
                 .isEqualTo("\"RAILIX\"");
-        assertThat(page.locator("[data-input-name='target'] [data-path-value='before']").textContent())
-                .isEqualTo("\"RAILIX\"");
-        assertThat(page.locator("[data-input-name='target'] [data-path-value='after']").textContent())
+        assertThat(page.locator("[data-input-name='source'] [data-path-value='after']").textContent())
                 .isEqualTo("\"railix\"");
         assertThat(page.locator("#inspector").textContent()).doesNotContain("Built example", "Built output");
         final Path screenshots = Files.createDirectories(Path.of("target", "screenshots"));

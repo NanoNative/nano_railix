@@ -606,6 +606,15 @@ present in all its relevant visits; conflicting visit types remain incompatible 
 typed input. Incomplete visit recordings cannot supply inferred bindings. These aggregate checks
 are separate from the existing selected-Example preview of the last visit.
 
+For a Step with one receive and one return, Creator uses the only matching writable
+field or asks which field to update before inserting the Step. The picker shows
+the selected Example, or names a contributing Example if the selected one did not
+take that route. Equal paths mean **Update field**. Changing the field moves both
+paths in one edit. **Write elsewhere** sets a separate destination that stays fixed
+until the paths match again. This applies to installed Steps and existing projects
+without storing a mode. Missing, null and empty text remain distinct. Show a result
+only when the Step returned that output.
+
 For a Steps input with a value source, Configure shows the recorded input and each
 transformation's result. Its settings open in place. Compare counts an Example only
 when every recorded visit produced a value at every stage. A missing source, a Step
