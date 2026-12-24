@@ -871,7 +871,7 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
         page.keyboard().press("Escape");
         finishScene(page.waitForResponse(response -> response.url().contains("focus=shared"),
                 () -> page.evaluate("() => {state.world.focus('shared',1);return true;}")));
-        page.waitForFunction("() => document.querySelector('#graph').dataset.cameraMoving==='false'");
+        page.waitForFunction("() => Number(document.querySelector('#graph').dataset.sceneScale) === 1 && document.querySelector('#graph').dataset.cameraMoving === 'false'");
         final Object original=page.evaluate("async () => (await (await fetch('/api/project')).json()).project");
         if (shared) clickSharedApproach("shared");
         else {
@@ -2230,7 +2230,7 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
         assertThat(before).as("Raised parcels, not just moving lights, must be visible").isNotEmpty();
         page.waitForFunction("before=>window.readParcelPixels()!==before",before);
         page.evaluate("() => void window.__renderer.focus('step-0',1)");
-        page.waitForFunction("() => document.querySelector('#graph').dataset.cameraMoving !== 'true'");
+        page.waitForFunction("() => Number(document.querySelector('#graph').dataset.sceneScale) === 1 && document.querySelector('#graph').dataset.cameraMoving === 'false'");
         page.evaluate("() => {Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));}");
         page.waitForFunction("() => document.querySelector('.world-raster').dataset.animated==='false'");
         final String paused=(String)page.locator(".world-raster").evaluate("canvas=>canvas.toDataURL()");

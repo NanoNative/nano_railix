@@ -112,7 +112,15 @@ final class CreatorFirstExecutionArtifacts {
         command.add("-jar");
         command.add(jar.toString());
         command.addAll(List.of(arguments));
-        return run(command);
+        return run(new ProcessBuilder(command));
+    }
+
+    static ProcessResult runJavaIn(final Path directory, final String... arguments) throws IOException {
+        final List<String> command = new java.util.ArrayList<>(List.of(java().toString(), "-Duser.home=" + directory));
+        command.addAll(List.of(arguments));
+        final var builder = new ProcessBuilder(command).directory(directory.toFile());
+        builder.environment().put("HOME", directory.toString());
+        return run(builder);
     }
 
     static ProcessResult runProbe(
@@ -127,11 +135,11 @@ final class CreatorFirstExecutionArtifacts {
                 probeClass
         ));
         command.addAll(List.of(arguments));
-        return run(command);
+        return run(new ProcessBuilder(command));
     }
 
-    private static ProcessResult run(final List<String> command) throws IOException {
-        final Process process = RailixPackageIT.instrumentJava(new ProcessBuilder(command))
+    private static ProcessResult run(final ProcessBuilder builder) throws IOException {
+        final Process process = RailixPackageIT.instrumentJava(builder)
                 .redirectErrorStream(true)
                 .start();
         try {
