@@ -401,7 +401,11 @@ final class RailixCreatorCustomStepsBrowserIT extends RailixCreatorBrowserSuppor
         final Path screenshots = Files.createDirectories(Path.of("target", "screenshots"));
         page.screenshot(new Page.ScreenshotOptions().setPath(
                 screenshots.resolve("custom-step-post-picker-" + page.viewportSize().width + ".png")));
-        clickAndWaitForCreatorSave(() -> page.locator("[data-add-step='custom.customlower']").click());
+        page.locator("[data-add-step='custom.customlower']").click();
+        assertThat(page.locator("[data-pick-field] span:text-is('optional')")).hasCount(0);
+        final var text = page.locator("[data-pick-field]").filter(new Locator.FilterOptions().setHasText("body"));
+        assertThat(text).containsText("FIRST");
+        clickAndWaitForCreatorSave(text::click);
         waitForText("#build-state", "Built");
 
         final var nodes = ((RailixValue.ArrayValue) CreatorServerE2eSupport.object(

@@ -1,6 +1,8 @@
 package dev.nanonative.railix.creator;
 
+import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
+import com.microsoft.playwright.assertions.LocatorAssertions;
 import com.microsoft.playwright.Route;
 import dev.nanonative.railix.core.step.StepDefinition;
 import dev.nanonative.railix.core.value.RailixJson;
@@ -26,6 +28,137 @@ import java.util.Map;
 import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
 
 final class RailixCreatorDataFlowBrowserIT extends RailixCreatorBrowserSupport {
+    @Test
+    @Tag("responsive")
+    void chooseWhichCodeToChangeBeforeInsertingBuiltInAndInstalledSteps() throws Exception {
+        creator.close();
+        final var definition = StepDefinition.named("acme.field-name", "1")
+                .transform(ValueShape.STRING, ValueShape.STRING).implementation(GenericContractSteps.FieldName.class);
+        GeneratedApplicationFixture.installedCatalog(directory, List.of(definition), GenericContractSteps.FieldName.class);
+        creator = CreatorServer.start(0, directory.resolve("project.json"), directory.resolve("railix-home"));
+        page.navigate(creator.baseUri().toString());
+        openProject("""
+                {"format":1,"id":"order","nodes":[
+                  {"id":"app","use":"railix.app","inputs":{}},
+                  {"id":"command","use":"railix.trigger.cli","inputs":{},"examples":[
+                    {"name":"Order","payload":[],"context":{"payload":{
+                      "billing":{"code":"de-17"},"shipping":{"code":"at-42"}}}}]}
+                ],"links":[{"from":"app.start","to":"command"},{"from":"command.next","to":"end"}]}
+                """);
+        selectWorldNode("command");
+        chooseVisibleExample("command:0");
+        final var project = directory.resolve("project.json");
+        final var before = Files.readString(project);
+        clickOverview("#add-next-step");
+        page.locator("#step-search").fill("uppercase");
+        final var upper = page.locator("[data-add-step='text.uppercase']");
+        upper.press("Enter");
+        final var fields = page.locator("[data-pick-field]");
+        assertThat(fields).hasCount(2);
+        assertThat(fields.first()).containsText("de-17");
+        assertThat(fields.last()).containsText("at-42");
+        page.keyboard().press("Escape");
+        assertThat(upper).isFocused();
+        org.assertj.core.api.Assertions.assertThat(Files.readString(project)).isEqualTo(before);
+        page.keyboard().press("Enter");
+        assertThat(fields.first()).isFocused();
+        page.keyboard().press("Enter");
+        assertThat(page.locator("[data-preview-output=value]")).hasText("\"DE-17\"");
+
+        clickOverview("#add-next-step");
+        page.locator("#step-search").fill("acme.field-name");
+        page.locator("[data-add-step='acme.field-name']").click();
+        assertThat(fields.first()).containsText("DE-17");
+        fields.first().click();
+        assertThat(page.locator("[data-preview-output=value]")).hasText("\"order.DE-17\"");
+        page.locator("[data-input-name=source] .path-button").click();
+        page.locator(".path-choice").filter(new Locator.FilterOptions()
+                .setHasText("shipping")).click();
+        page.locator("#apply-path").click();
+        assertThat(page.locator("[data-preview-output=value]")).hasText("\"order.at-42\"");
+        page.reload();
+        waitForText("#build-state", "Running");
+        final var context = (RailixValue.ObjectValue) exampleResult("command", 0).values().get("context");
+        final var payload = (RailixValue.ObjectValue) context.values().get("payload");
+        org.assertj.core.api.Assertions.assertThat(RailixJson.write(payload.values().get("billing")))
+                .isEqualTo("{\"code\":\"DE-17\"}");
+        org.assertj.core.api.Assertions.assertThat(RailixJson.write(payload.values().get("shipping")))
+                .isEqualTo("{\"code\":\"order.at-42\"}");
+        org.assertj.core.api.Assertions.assertThat(pageErrors).isEmpty();
+    }
+
+    @Test
+    @Tag("responsive")
+    void filterByArrayIndexWithoutConfusingFieldsWithTheSameName() {
+        openProject("""
+                {"format":1,"id":"batches","nodes":[
+                  {"id":"app","use":"railix.app","inputs":{}},
+                  {"id":"command","use":"railix.trigger.cli","inputs":{},"examples":[
+                    {"name":"Codes","payload":[],"context":{"payload":{"items":[
+                      {"code":"a"},{"code":"b"},{"code":"c"},{"code":"d"},{"code":"e"},{"code":"f"}]}}}]}
+                ],"links":[{"from":"app.start","to":"command"},{"from":"command.next","to":"end"}]}
+                """);
+        selectWorldNode("command");
+        chooseVisibleExample("command:0");
+        clickOverview("#add-next-step");
+        page.locator("#step-search").fill("uppercase");
+        page.locator("[data-add-step='text.uppercase']").click();
+        final var search = page.locator("#field-search");
+        search.fill("items[9]");
+        assertThat(page.locator("#step-options")).containsText("No matching field");
+        search.fill("items[3].code");
+        assertThat(page.locator("[data-pick-field]")).hasCount(1);
+        search.press("ArrowDown");
+        page.keyboard().press("Enter");
+        assertThat(page.locator("[data-preview-input-value=value]")).hasText("\"d\"");
+        assertThat(page.locator("[data-preview-output=value]")).hasText("\"D\"");
+        org.assertj.core.api.Assertions.assertThat(pageErrors).isEmpty();
+    }
+
+    @Test
+    @Tag("responsive")
+    void correctAMissingSourceWithoutChangingTheFixedDestination() {
+        openProject("""
+                {"format":1,"id":"repair","nodes":[
+                  {"id":"app","use":"railix.app","inputs":{}},
+                  {"id":"command","use":"railix.trigger.cli","inputs":{},"examples":[
+                    {"name":"Absent","payload":[],"context":{"payload":{"code":"at-42"}}},
+                    {"name":"Null","payload":[],"context":{"payload":{"previous":null,"code":"de-17"}}},
+                    {"name":"Empty","payload":[],"context":{"payload":{"previous":"","code":"fr-11"}}}]},
+                  {"id":"upper","use":"text.uppercase","inputs":{},
+                    "receives":{"value":["context","payload","previous"]},"returns":{"value":["context","result"]}}
+                ],"links":[{"from":"app.start","to":"command"},{"from":"command.next","to":"upper"},
+                           {"from":"upper.ok","to":"end"}]}
+                """);
+        selectWorldNode("upper");
+        chooseVisibleExample("command:1");
+        final var value = page.locator("[data-input-name=source] [data-path-value]");
+        assertThat(value).hasText("null");
+        chooseVisibleExample("command:2");
+        assertThat(value).hasText("\"\"");
+        chooseVisibleExample("command:0");
+        assertThat(value).hasText("Missing");
+        final var repair = page.locator("[data-input-name=source] [data-open-path]");
+        assertThat(repair).hasAttribute("aria-invalid", "true");
+        assertThat(page.locator("[data-preview-output=value]")).hasCount(0);
+        repair.press("Enter");
+        assertThat(page.locator("[data-path-part=code]")).isFocused();
+        page.keyboard().press("Enter");
+        assertThat(page.locator("#apply-path")).isFocused();
+        page.keyboard().press("Escape");
+        assertThat(repair).isFocused();
+        assertThat(value).hasText("Missing");
+        page.keyboard().press("Enter");
+        page.keyboard().press("Enter");
+        page.keyboard().press("Enter");
+        assertThat(page.locator("[data-preview-output=value]")).hasText("\"AT-42\"");
+        assertThat(repair).isFocused();
+        assertThat(repair).isInViewport(new LocatorAssertions.IsInViewportOptions().setRatio(1));
+        assertThat(repair).not().hasAttribute("aria-invalid", "true");
+        assertThat(page.locator("[data-input-name=target] .path-button")).containsText("result");
+        org.assertj.core.api.Assertions.assertThat(pageErrors).isEmpty();
+    }
+
     @Test
     @Tag("responsive")
     @Timeout(120)
@@ -761,11 +894,10 @@ final class RailixCreatorDataFlowBrowserIT extends RailixCreatorBrowserSupport {
         clickOverview("[data-add-outcome='post']");
         page.locator("#step-search").fill(external ? "external string" : "lowercase");
         page.locator("[data-add-step='" + (external ? "acme.string" : "text.lowercase") + "']").click();
+        page.locator("[data-pick-field] span:text-is('email')").click();
         waitForText("#build-state", "Built");
         openInspectorTab("inspect");
         final String inserted = page.locator("#inspector").getAttribute("data-selection");
-        choosePath("source", "request", "body", "email");
-        waitForText("#build-state", "Built");
         chooseCustomPathFor("target", "body");
         waitForText("#build-state", "Built");
 
@@ -810,10 +942,9 @@ final class RailixCreatorDataFlowBrowserIT extends RailixCreatorBrowserSupport {
         clickOverview("#add-next-step");
         page.locator("#step-search").fill("lowercase");
         page.locator("[data-add-step='text.lowercase']").click();
+        page.locator("[data-pick-field] span:text-is('email')").click();
         waitForText("#build-state", "Built");
         openInspectorTab("inspect");
-        choosePath("source", "request", "body", "email");
-        waitForText("#build-state", "Built");
         chooseCustomPathFor("target", "body");
         waitForText("#build-state", "Built");
         org.assertj.core.api.Assertions.assertThat(caseContext(1).values().get("body"))
@@ -831,6 +962,8 @@ final class RailixCreatorDataFlowBrowserIT extends RailixCreatorBrowserSupport {
         clickOverview("#add-next-step");
         page.locator("#step-search").fill("lowercase");
         page.locator("[data-add-step='text.lowercase']").click();
+        assertThat(page.locator("[data-pick-field] span:text-is('email')")).hasCount(0);
+        page.locator("[data-pick-field] span:text-is('method')").click();
         waitForText("#build-state", "Built");
         openInspectorTab("inspect");
         page.locator("[data-input-name='source'] .path-button").click();
@@ -851,6 +984,8 @@ final class RailixCreatorDataFlowBrowserIT extends RailixCreatorBrowserSupport {
         clickOverview("#add-next-step");
         page.locator("#step-search").fill("lowercase");
         page.locator("[data-add-step='text.lowercase']").click();
+        assertThat(page.locator("[data-pick-field] span:text-is('email')")).hasCount(0);
+        page.locator("[data-pick-field] span:text-is('method')").click();
         waitForText("#build-state", "Built");
         openInspectorTab("inspect");
         page.locator("[data-input-name='source'] .path-button").click();
@@ -974,6 +1109,7 @@ final class RailixCreatorDataFlowBrowserIT extends RailixCreatorBrowserSupport {
         clickOverview("#add-next-step");
         page.locator("#step-search").fill("floor");
         page.locator("[data-add-step='number.floor']").click();
+        page.locator("[data-pick-field] span:text-is('payload')").click();
         waitForText("#build-state", "Built");
         openInspectorTab("inspect");
         assertThat(page.locator("[data-input-name='source'] .path-button")).containsText("payload");
@@ -1076,10 +1212,9 @@ final class RailixCreatorDataFlowBrowserIT extends RailixCreatorBrowserSupport {
         clickOverview("[data-add-outcome='post']");
         page.locator("#step-search").fill("lowercase");
         page.locator("[data-add-step='text.lowercase']").click();
+        page.locator("[data-pick-field] span:text-is('email')").click();
         waitForText("#build-state", "Built");
         openInspectorTab("inspect");
-        choosePath("source", "request", "body", "email");
-        waitForText("#build-state", "Built");
         chooseCustomPathFor("target", "body");
         waitForText("#build-state", "Built");
         org.assertj.core.api.Assertions.assertThat(caseContext(0).values().get("body"))
@@ -1179,6 +1314,7 @@ final class RailixCreatorDataFlowBrowserIT extends RailixCreatorBrowserSupport {
         clickOverview("[data-add-outcome='otherwise']");
         page.locator("#step-search").fill("floor");
         page.locator("[data-add-step='number.floor']").click();
+        page.locator("[data-pick-field] span:text-is('value')").click();
         waitForText("#build-state", "Built");
         openInspectorTab("inspect");
         assertThat(page.locator("[data-input-name='source'] .path-button")).containsText("value");
@@ -1216,11 +1352,10 @@ final class RailixCreatorDataFlowBrowserIT extends RailixCreatorBrowserSupport {
         clickOverview("#add-next-step");
         page.locator("#step-search").fill("lowercase");
         page.locator("[data-add-step='text.lowercase']").click();
+        page.locator("[data-pick-field] span:text-is('email')").click();
         waitForText("#build-state", "Built");
         openInspectorTab("inspect");
         final String inserted = page.locator("#inspector").getAttribute("data-selection");
-        choosePath("source", "request", "body", "email");
-        waitForText("#build-state", "Built");
         chooseCustomPathFor("target", "body");
         waitForText("#build-state", "Built");
         page.reload();
@@ -1272,11 +1407,10 @@ final class RailixCreatorDataFlowBrowserIT extends RailixCreatorBrowserSupport {
         clickOverview("#add-next-step");
         page.locator("#step-search").fill("lowercase");
         page.locator("[data-add-step='text.lowercase']").click();
+        page.locator("[data-pick-field] span:text-is('email')").click();
         waitForText("#build-state", "Built");
         openInspectorTab("inspect");
         final String inserted = page.locator("#inspector").getAttribute("data-selection");
-        choosePath("source", "request", "body", "email");
-        waitForText("#build-state", "Built");
         chooseCustomPathFor("target", "body");
         waitForText("#build-state", "Built");
 

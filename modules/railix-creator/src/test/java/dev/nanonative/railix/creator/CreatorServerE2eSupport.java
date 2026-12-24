@@ -3244,7 +3244,10 @@ final class CreatorServerProtocolE2eTest extends CreatorServerE2eSupport {
             assertThat(response.statusCode()).isEqualTo(200);
             assertThat(response.headers().firstValue("Content-Type"))
                     .contains("text/javascript; charset=utf-8");
-            assertThat(response.body()).contains("function addCatalogStep(id)");
+            try (final var script = CreatorServer.class.getResourceAsStream("web/app.js")) {
+                assertThat(script).isNotNull();
+                assertThat(response.body()).isEqualTo(new String(script.readAllBytes(), StandardCharsets.UTF_8));
+            }
         }
     }
 
