@@ -4,13 +4,16 @@ import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.assertions.LocatorAssertions;
 import com.microsoft.playwright.Route;
+import dev.nanonative.railix.creator.CreatorFirstExecutionArtifacts.ProcessResult;
 import dev.nanonative.railix.core.step.StepDefinition;
 import dev.nanonative.railix.core.value.RailixJson;
 import dev.nanonative.railix.core.value.RailixValue;
 import dev.nanonative.railix.core.value.ValueShape;
+import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -26,6 +29,7 @@ import java.util.Locale;
 import java.util.Map;
 
 import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
+import static dev.nanonative.railix.creator.CreatorFirstExecutionArtifacts.runJavaIn;
 
 final class RailixCreatorDataFlowBrowserIT extends RailixCreatorBrowserSupport {
     @Test
@@ -162,7 +166,9 @@ final class RailixCreatorDataFlowBrowserIT extends RailixCreatorBrowserSupport {
     @Test
     @Tag("responsive")
     @Timeout(120)
-    void reuseOneProcessWithIndependentFieldsInCreatorAndTheBuiltApplication() throws Exception {
+    void reuseOneProcessWithIndependentFieldsInCreatorAndTheBuiltApplication(
+            @TempDir final Path workspace
+    ) throws Exception {
         addTrigger();
         openInspectorTab("examples");
         replaceExamplePayloads("[\"  de-17 \",\" at-42  \"]", "[\"  xY \",\" zu \"]", "[\" one \"]");
@@ -207,10 +213,14 @@ final class RailixCreatorDataFlowBrowserIT extends RailixCreatorBrowserSupport {
         waitForText("#build-state", "Running");
         choosePath("value-0-source", "payload", "arguments", "[1]");
         waitForText("#build-state", "Running");
+        final String original = RailixJson.write(runResult(0));
+        Assertions.assertThat(original).isEqualTo("{\"billing\":{\"code\":\"DE-17\"},\"shipping\":{\"code\":\"AT-42\"}}");
+        final Path project = directory.resolve("project.json");
+        final Path deployment = Files.createDirectory(workspace.resolve("deployment"));
+        final Path jar = Files.copy(buildSavedProject(project), deployment.resolve("application.jar"));
         page.reload();
         waitForText("#build-state", "Running");
-        final String both = "{\"billing\":{\"code\":\"DE-17\"},\"shipping\":{\"code\":\"AT-42\"}}";
-        org.assertj.core.api.Assertions.assertThat(RailixJson.write(runResult(0))).isEqualTo(both);
+        Assertions.assertThat(RailixJson.write(runResult(0))).isEqualTo(original);
         selectWorldNode(shipping);
         openInspectorTab("inspect");
         assertThat(process.locator("option:checked")).hasText("Normalize code");
@@ -225,26 +235,36 @@ final class RailixCreatorDataFlowBrowserIT extends RailixCreatorBrowserSupport {
         assertThat(page.locator("#inspector")).hasAttribute("data-selection", billing);
         openInspectorTab("inspect");
         assertThat(page.locator(".nested-step")).hasCount(1);
-        org.assertj.core.api.Assertions.assertThat(RailixJson.write(runResult(0)))
+        Assertions.assertThat(RailixJson.write(runResult(0)))
                 .isEqualTo("{\"billing\":{\"code\":\"de-17\"},\"shipping\":{\"code\":\"at-42\"}}");
         page.locator("#editor-undo").click();
         waitForText("#build-state", "Running");
-        org.assertj.core.api.Assertions.assertThat(RailixJson.write(runResult(0))).isEqualTo(both);
-        final Path project = directory.resolve("project.json");
-        final var build = ProjectFiles.build(project, directory.resolve("railix-home"), false);
-        final Path jar = ApplicationBuilder.buildProduction(project, build).jar();
-        final var result = CreatorFirstExecutionArtifacts.runJar(jar, "  de-17 ", " at-42  ");
-        org.assertj.core.api.Assertions.assertThat(result.exitCode()).isZero();
-        org.assertj.core.api.Assertions.assertThat(result.output().strip()).isEqualTo(both);
-        org.assertj.core.api.Assertions.assertThat(CreatorFirstExecutionArtifacts.runJar(jar, " xY ", " zu ").output().strip())
-                .isEqualTo("{\"billing\":{\"code\":\"XY\"},\"shipping\":{\"code\":\"ZU\"}}");
-        org.assertj.core.api.Assertions.assertThat(CreatorFirstExecutionArtifacts.runJar(jar, " one ").output().strip())
-                .isEqualTo("{\"billing\":{\"code\":\"ONE\"},\"shipping\":{\"code\":\"\"}}");
-        org.assertj.core.api.Assertions.assertThat(pageErrors).isEmpty();
+        Assertions.assertThat(RailixJson.write(runResult(0))).isEqualTo(original);
+        Assertions.assertThat(pageErrors).isEmpty();
+        final var application = ProcessHandle.of(Long.parseLong(applicationPid())).orElseThrow();
+        creator.close();
+        Assertions.assertThat(application.isAlive()).isFalse();
+
+        // Build from the saved graph and trigger Examples alone, without the layout or the previous build cache.
+        final Path clean = Files.createDirectory(workspace.resolve("build"));
+        Files.copy(project, clean.resolve("railix.project.json"));
+        Files.copy(directory.resolve("railix.examples.json"), clean.resolve("railix.examples.json"));
+        final var rebuilt = runJavaIn(clean, "-cp", System.getProperty("java.class.path"),
+                RailixMain.class.getName(), "build");
+        Assertions.assertThat(rebuilt.exitCode()).as(rebuilt.output()).isZero();
+        Assertions.assertThat(Files.mismatch(jar, Path.of(rebuilt.output()))).isEqualTo(-1);
+        Assertions.assertThat(runJavaIn(deployment, "-jar", "application.jar", "  de-17 ", " at-42  "))
+                .isEqualTo(new ProcessResult(0, original));
+        Assertions.assertThat(runJavaIn(deployment, "-jar", "application.jar", " xY ", " new-8 "))
+                .isEqualTo(new ProcessResult(0, "{\"billing\":{\"code\":\"XY\"},\"shipping\":{\"code\":\"NEW-8\"}}"));
+        Assertions.assertThat(runJavaIn(deployment, "-jar", "application.jar", " one "))
+                .isEqualTo(new ProcessResult(0, "{\"billing\":{\"code\":\"ONE\"},\"shipping\":{\"code\":\"\"}}"));
     }
 
     @Test
-    void aProviderProcessKeepsLocalRoutesAndTheWorkingBuildOnAnInvalidEdit() throws Exception {
+    void aProviderProcessKeepsLocalRoutesAndTheWorkingBuildOnAnInvalidEdit(
+            @TempDir final Path deployment
+    ) throws Exception {
         openConversion("""
                 {"use":"text.trim","inputs":{}},{"use":"text.length","inputs":{}},
                 {"use":"number.to-text","inputs":{}},{"use":"text.to-number","inputs":{}}
@@ -270,11 +290,17 @@ final class RailixCreatorDataFlowBrowserIT extends RailixCreatorBrowserSupport {
         final String pid = applicationPid();
         final Path project = directory.resolve("project.json");
         final String saved = Files.readString(project);
+        final Path metadata = directory.resolve("railix.creator.json");
+        final String shared = Files.readString(metadata);
+        final Path jar = buildSavedProject(project);
+        final Path accepted = Files.copy(jar, deployment.resolve("application.jar"));
         page.locator("[data-remove-nested='1']").click();
         waitForText("#build-state", "Not built");
         assertThat(page.locator(".nested-step").nth(1).locator("[data-field-error]")).isVisible();
-        org.assertj.core.api.Assertions.assertThat(applicationPid()).isEqualTo(pid);
-        org.assertj.core.api.Assertions.assertThat(Files.readString(project)).isEqualTo(saved);
+        Assertions.assertThat(applicationPid()).isEqualTo(pid);
+        Assertions.assertThat(Files.readString(project)).isEqualTo(saved);
+        Assertions.assertThat(Files.readString(metadata)).isEqualTo(shared);
+        Assertions.assertThat(Files.mismatch(accepted, jar)).isEqualTo(-1);
         page.locator("[data-remove-nested='1']").click();
         waitForText("#build-state", "Running");
         page.locator("[data-remove-nested='1']").click();
@@ -294,7 +320,15 @@ final class RailixCreatorDataFlowBrowserIT extends RailixCreatorBrowserSupport {
         choice.selectOption(new com.microsoft.playwright.options.SelectOption().setLabel("No processing"));
         assertThat(page.locator(".nested-step")).hasCount(0);
         waitForText("#build-state", "Running");
-        org.assertj.core.api.Assertions.assertThat(pageErrors).isEmpty();
+        Assertions.assertThat(pageErrors).isEmpty();
+        creator.close();
+        Assertions.assertThat(runJavaIn(deployment, "-jar", "application.jar", " 123 "))
+                .isEqualTo(new ProcessResult(0, "3"));
+    }
+
+    Path buildSavedProject(final Path project) throws java.io.IOException {
+        final var build = ProjectFiles.build(project, directory.resolve("railix-home"), false);
+        return ApplicationBuilder.buildProduction(project, build).jar();
     }
 
     @ParameterizedTest
