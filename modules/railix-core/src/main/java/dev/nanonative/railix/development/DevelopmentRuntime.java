@@ -1250,39 +1250,41 @@ public final class DevelopmentRuntime {
                 send(exchange, 413, problem("QUERY_TOO_LARGE", "Query exceeds the 1048576-byte limit.", ""));
                 return;
             }
-            final Semaphore admission = exampleAdmission;
-            if (!open.get() || !admission.tryAcquire()) {
+            if (!open.get() || !exampleAdmission.tryAcquire()) {
                 send(exchange, 503, RailixValue.object(Map.of(
                         "status", RailixValue.string("unavailable"),
                         "reason", RailixValue.string(open.get() ? "saturated" : "closed")
                 )));
                 return;
             }
+            String rejection;
             try {
                 final RailixData.Result normalized = RailixData.normalize(RailixData.Format.JSON, body);
-                if (!(normalized instanceof RailixData.Normalized data)
-                        || !(data.value() instanceof RailixValue.ObjectValue query)) {
-                    send(exchange, 400, problem("INVALID_QUERY", normalized instanceof RailixData.Invalid invalid
-                            ? invalid.message() : "Query must be an object.", ""));
+                if (normalized instanceof RailixData.Normalized data
+                        && data.value() instanceof RailixValue.ObjectValue query) {
+                    final Optional<RailixValue.ObjectValue> response = examples.query(query);
+                    if (response.isEmpty()) {
+                        send(exchange, 404, RailixValue.object(Map.of("status", RailixValue.string("not-found"))));
+                    } else {
+                        send(exchange, 200, response.orElseThrow(), MAX_CONTEXT_BYTES,
+                                "QUERY_RESPONSE_TOO_LARGE", "Query response exceeds the 1048576-byte limit.");
+                    }
                     return;
                 }
-                final Optional<RailixValue.ObjectValue> response = examples.query(query);
-                if (response.isEmpty()) {
-                    send(exchange, 404, RailixValue.object(Map.of("status", RailixValue.string("not-found"))));
-                } else {
-                    send(exchange, 200, response.orElseThrow(), MAX_CONTEXT_BYTES,
-                            "QUERY_RESPONSE_TOO_LARGE", "Query response exceeds the 1048576-byte limit.");
-                }
+                rejection = normalized instanceof RailixData.Invalid invalid ? invalid.message() : "Query must be an object.";
             } catch (final IllegalArgumentException invalid) {
-                send(exchange, 400, problem("INVALID_QUERY", invalid.getMessage(), ""));
+                rejection = invalid.getMessage();
             } catch (final ExampleSuite.ProjectionUnavailable unavailable) {
                 send(exchange, 503, RailixValue.object(Map.of(
                         "status", RailixValue.string("unavailable"),
                         "reason", RailixValue.string(unavailable.reason())
                 )));
+                return;
             } finally {
-                admission.release();
+                exampleAdmission.release();
             }
+            // A client can issue its next query as soon as it receives the rejection.
+            send(exchange, 400, problem("INVALID_QUERY", rejection, ""));
         }
 
         private void sendExamples(final HttpExchange exchange) throws IOException {

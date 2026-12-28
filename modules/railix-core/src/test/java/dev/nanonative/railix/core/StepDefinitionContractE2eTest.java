@@ -12,6 +12,7 @@ import dev.nanonative.railix.core.step.StepDefinition.Result;
 import dev.nanonative.railix.core.step.StepDefinition.Source;
 import dev.nanonative.railix.core.step.StepDefinition.StepsInput;
 import dev.nanonative.railix.core.step.StepCatalog;
+import dev.nanonative.railix.core.step.StepContractJson;
 import dev.nanonative.railix.core.step.StepResult;
 import dev.nanonative.railix.core.value.RailixValue;
 import dev.nanonative.railix.core.value.ValueRefinement;
@@ -44,6 +45,28 @@ final class StepDefinitionContractE2eTest {
                 StepDefinition.Kind.TRIGGER,
                 StepDefinition.Kind.STEP
         );
+    }
+
+    @Test
+    void aTransformationExportsTheSameContractAsExplicitValuePorts() {
+        final var explicit = StepDefinition.named("orders.read-code", "1")
+                .primaryOutcome("ok").receive("value", STRING).returns("value", NUMBER)
+                .input("fallback", Input.json(NUMBER).optional()).outcome("invalid").implementation(NEXT);
+        final var concise = StepDefinition.named("orders.read-code", "1").transform(STRING, NUMBER)
+                .input("fallback", Input.json(NUMBER).optional()).outcome("invalid").implementation(NEXT);
+
+        assertThat(StepContractJson.write(concise)).isEqualTo(StepContractJson.write(explicit));
+    }
+
+    @Test
+    void aRejectedTransformationLeavesTheBuilderUsableWithAnExplicitOutcome() {
+        final var step = StepDefinition.named("orders.normalize", "1").primaryOutcome("done");
+        assertThatIllegalArgumentException().isThrownBy(() -> step.transform(STRING, null));
+        assertThatIllegalArgumentException().isThrownBy(() -> step.transform(null, NUMBER));
+
+        final var definition = step.transform(STRING, STRING).implementation(NEXT);
+        assertThat(definition.outcomes()).containsExactly("done");
+        assertThat(definition.receives()).containsExactly(new StepDefinition.Port("value", STRING));
     }
 
     @Test

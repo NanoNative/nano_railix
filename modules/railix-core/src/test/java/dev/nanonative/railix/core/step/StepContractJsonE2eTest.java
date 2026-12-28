@@ -26,6 +26,38 @@ final class StepContractJsonE2eTest {
     private static final String IMPLEMENTATION_ENTRY = CodecHandler.class.getName().replace('.', '/') + ".class";
 
     @Test
+    void installedTextRangesKeepTheirProviderChosenNamesAndOrdinaryOptions() {
+        final var definition = StepDefinition.named("orders.mask", "1")
+                .transform(ValueShape.STRING, ValueShape.STRING)
+                .textRange("left", "right").implementation(CodecHandler.class);
+        final var contract = StepContractJson.value(definition);
+        final var decoded = StepContractJson.read(contract, IMPLEMENTATION, IMPLEMENTATION_ENTRY);
+        assertThat(decoded.textRange()).containsExactly("left", "right");
+        assertThat(decoded.inputs()).extracting(StepDefinition.Field::name).containsExactly("left", "right");
+        assertThat(StepContractJson.write(decoded)).isEqualTo(StepContractJson.write(definition));
+        assertThat(StepContractJson.write(definition())).doesNotContain("text_range");
+    }
+
+    @Test
+    void textRangeNamesCannotAliasOrReplaceAnotherRange() {
+        final var step = StepDefinition.named("orders.mask", "1");
+        assertThatThrownBy(() -> step.textRange("left", "left")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> step.textRange("left", "")).isInstanceOf(IllegalArgumentException.class);
+        step.textRange("start", "end");
+        assertThatThrownBy(() -> step.textRange("left", "right")).isInstanceOf(IllegalArgumentException.class);
+        assertThat(step.implementation(CodecHandler.class).inputs()).hasSize(2);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"[]", "[\"from\"]", "[\"absent\",\"to\"]", "[\"to\",\"from\"]", "[\"from\",\"absent\"]"})
+    void textRangeMetadataMustMatchItsActualInputs(final String names) {
+        final var step = StepDefinition.named("orders.mask", "1").textRange("from", "to").implementation(CodecHandler.class);
+        final var contract = with(StepContractJson.value(step), "text_range", ((RailixJson.Parsed) RailixJson.parse(names)).value());
+        assertThatThrownBy(() -> StepContractJson.read(contract, IMPLEMENTATION, IMPLEMENTATION_ENTRY))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("contract.text_range");
+    }
+
+    @Test
     void structuralAppExportsWithoutAnInventedProcessImplementation() {
         final var definition = StepDefinition.named("provider.app", "1").kind(StepDefinition.Kind.APP).define();
 

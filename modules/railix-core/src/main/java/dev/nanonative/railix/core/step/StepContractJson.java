@@ -18,7 +18,7 @@ import java.util.Set;
 /** Canonical, executable-code-free JSON representation of one Step contract. */
 public final class StepContractJson {
     private static final Set<String> CONTRACT_FIELDS = Set.of(
-            "display_name", "example_target", "examples", "id", "inputs", "kind",
+            "display_name", "example_target", "examples", "id", "inputs", "kind", "text_range",
             "maximum_instances", "outcomes", "primary_outcome", "receives", "results",
             "returns", "search_terms", "source", "version", "jdk_modules", "continuations", "metrics", "dynamic_classes"
     );
@@ -38,6 +38,7 @@ public final class StepContractJson {
                 .ifPresent(address -> value.put("jdk_modules", strings(address.jdkModules())));
         value.put("display_name", RailixValue.string(definition.displayName()));
         value.put("search_terms", strings(definition.searchTerms()));
+        if (!definition.textRange().isEmpty()) value.put("text_range", strings(definition.textRange()));
         if (!definition.dynamicClasses().isEmpty()) value.put("dynamic_classes", strings(definition.dynamicClasses()));
         if (!definition.metrics().isEmpty()) value.put("metrics", RailixValue.array(definition.metrics().stream()
                 .<RailixValue>map(metric -> RailixValue.object(Map.of(
@@ -192,8 +193,13 @@ public final class StepContractJson {
             builder.returns(port.name(), port.shape(), port.refinement());
         }
         final List<StepDefinition.Field> inputs = fields(contract, "inputs", "contract");
+        final List<String> range = contract.values().containsKey("text_range")
+                ? strings(contract, "text_range", "contract") : List.of();
+        if (contract.values().containsKey("text_range") && range.size() != 2)
+            throw invalid("contract.text_range", "must name a start and an end input");
         for (final StepDefinition.Field field : inputs) {
-            builder.input(field.name(), field.input());
+            if (!range.contains(field.name())) builder.input(field.name(), field.input());
+            else if (field.name().equals(range.getFirst())) builder.textRange(range.getFirst(), range.getLast());
         }
         final List<String> outcomes = strings(contract, "outcomes", "contract");
         final String primary = text(contract, "primary_outcome", "contract");
@@ -231,10 +237,13 @@ public final class StepContractJson {
                 builder.requiredResult(name, shape);
             }
         }
-        return kind == StepDefinition.Kind.APP
+        final StepDefinition definition = kind == StepDefinition.Kind.APP
                 ? builder.define()
                 : builder.implementedBy(implementation, implementationEntry,
                         contract.values().containsKey("jdk_modules") ? strings(contract, "jdk_modules", "contract") : List.of());
+        if (!range.isEmpty() && (!definition.textRange().equals(range) || !fields(definition.inputs()).equals(fields(inputs))))
+            throw invalid("contract.text_range", "must refer to the declared text range inputs");
+        return definition;
     }
 
     private static RailixValue example(final StepDefinition.Example example) {
@@ -660,7 +669,8 @@ public final class StepContractJson {
             final Set<String> fields,
             final String path
     ) {
-        object(value, fields, path, Set.of("example_target", "source", "jdk_modules", "continuations", "metrics", "dynamic_classes"));
+        object(value, fields, path, Set.of("example_target", "source", "jdk_modules", "continuations", "metrics",
+                "dynamic_classes", "text_range"));
     }
 
     private static void object(

@@ -11,6 +11,9 @@
     <artifactId>railix-creator</artifactId>
     <packaging>jar</packaging>
 
+    <properties>
+        <railix.desktop.tests>**/*BrowserIT.java</railix.desktop.tests>
+    </properties>
     <build>
         <plugins>
             <plugin>
@@ -95,7 +98,6 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-failsafe-plugin</artifactId>
-                <version>${maven.surefire.version}</version>
                 <configuration>
                     <failIfNoTests>true</failIfNoTests>
                     <forkedProcessTimeoutInSeconds>${railix.test.fork.timeout.seconds}</forkedProcessTimeoutInSeconds>
@@ -113,9 +115,7 @@
                             <argLine>@{jacocoDesktopArgLine}</argLine>
                             <forkCount>${railix.test.forks}</forkCount>
                             <includes>
-                                <include>**/RailixCreator*BrowserIT.java</include>
-                                <include>**/CreatorEditorBrowserIT.java</include>
-                                <include>**/CreatorWorldBrowserIT.java</include>
+                                <include>${railix.desktop.tests}</include>
                             </includes>
                             <promoteUserPropertiesToSystemProperties>false</promoteUserPropertiesToSystemProperties>
                             <reportsDirectory>${project.build.directory}/failsafe-reports-browser</reportsDirectory>
@@ -148,11 +148,10 @@
                         </goals>
                         <configuration>
                             <argLine>@{jacocoMobileArgLine}</argLine>
+                            <forkCount>${railix.test.forks}</forkCount>
                             <groups>responsive</groups>
                             <includes>
-                                <include>**/RailixCreator*BrowserIT.java</include>
-                                <include>**/CreatorEditorBrowserIT.java</include>
-                                <include>**/CreatorWorldBrowserIT.java</include>
+                                <include>**/*BrowserIT.java</include>
                             </includes>
                             <promoteUserPropertiesToSystemProperties>false</promoteUserPropertiesToSystemProperties>
                             <reportsDirectory>${project.build.directory}/failsafe-reports-mobile</reportsDirectory>
@@ -202,7 +201,7 @@
                         </goals>
                         <configuration>
                             <propertyName>jacocoMobileArgLine</propertyName>
-                            <destFile>${project.build.directory}/jacoco-mobile.exec</destFile>
+                            <destFile>${project.build.directory}/jacoco-mobile-${surefire.forkNumber}.exec</destFile>
                             <append>false</append>
                             <includes>
                                 <include>dev.nanonative.railix.*</include>

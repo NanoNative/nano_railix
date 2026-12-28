@@ -127,7 +127,8 @@ final class CreatorDocument {
         final Set<String> claimed = new LinkedHashSet<>();
         for (final RailixValue item : relationships.values()) {
             final var relationship = CreatorChanges.object(item);
-            if (!relationship.values().keySet().equals(Set.of("id", "uses"))
+            final String input = CreatorChanges.text(relationship, "input");
+            if (!relationship.values().keySet().equals(input.isEmpty() ? Set.of("id", "uses") : Set.of("id", "uses", "input"))
                     || !validId(CreatorChanges.text(relationship, "id"))
                     || !identities.add(CreatorChanges.text(relationship, "id"))
                     || !(relationship.values().get("uses") instanceof RailixValue.ArrayValue uses) || uses.values().size() < 2)
@@ -149,11 +150,25 @@ final class CreatorDocument {
                     if (!validId(member.getKey()) || !(member.getValue() instanceof RailixValue.StringValue id)
                             || !nodes.contains(id.value()) || !members.add(id.value()) || !claimed.add(id.value()))
                         return Optional.of(Diagnostic.atPath("CREATOR_REUSE_INVALID", "Reuse members must identify distinct ordinary Steps without overlapping relationships.", "reuse"));
-                    final var normalized = CreatorChanges.with(definitions.get(id.value()), "id", RailixValue.string(member.getKey()));
+                    final var node = definitions.get(id.value());
+                    final RailixValue normalized;
+                    if (input.isEmpty()) {
+                        normalized = CreatorChanges.with(node, "id", RailixValue.string(member.getKey()));
+                    } else {
+                        final String provider = CreatorChanges.text(node, "use");
+                        if (mapping.values().size() != 1 || use.values().containsKey("group")
+                                || CreatorChanges.processInput(catalog.find(provider).orElseThrow(), input).isEmpty())
+                            return Optional.of(Diagnostic.atPath("CREATOR_REUSE_INVALID", "Select one Step with a process input.", "reuse"));
+                        normalized = RailixValue.object(Map.of("use", RailixValue.string(provider), "process",
+                                RailixValue.array(CreatorChanges.array(CreatorChanges.object(node, "inputs"), input))));
+                    }
                     final RailixValue previous = processing.putIfAbsent(member.getKey(), normalized);
                     if (previous != null && !previous.equals(normalized))
-                        return Optional.of(Diagnostic.atPath("CREATOR_REUSE_INVALID", "Linked members must have the same processing and field mappings.", "reuse"));
+                        return Optional.of(Diagnostic.atPath("CREATOR_REUSE_INVALID", input.isEmpty()
+                                ? "Linked members must have the same processing and field mappings."
+                                : "Shared processes must contain the same Steps.", "reuse"));
                 }
+                if (!input.isEmpty()) continue;
                 final Map<String, String> byNode = new LinkedHashMap<>(), edges = new LinkedHashMap<>();
                 mapping.values().forEach((role, id) -> byNode.put(((RailixValue.StringValue) id).value(), role));
                 for (final var edge : byNode.keySet().stream().flatMap(id -> outgoing.getOrDefault(id, List.of()).stream()).toList()) {

@@ -19,6 +19,7 @@ Consult the relevant owner, not a mandatory reading chain.
 - Preserve unrelated work. Resolve repository facts yourself; ask before material design or scope changes.
 - Make the smallest working change through the owning public boundary. Report actual verification and gaps.
 - Default Steps are portable providers, not privileged host code. Follow the [provider contract](docs/specs/system-model.md#portable-step-providers) for definitions, integration and packaging.
+- Use the AAA checklist as inspiration for each PR. Pick relevant risks, repeat the hardest case after fixes, and report evidence and gaps.
 - For nontrivial Creator changes, exercise a saved, branch-heavy project in the UI with examples and reuse; inspect desktop and narrow layouts, and show a screenshot.
 - Stop task-owned helper processes when finished; leave unrelated processes alone.
 - Review the intended diff before publication. Commit and PR creation each need explicit, single-use permission. Ordinary pushes to non-default, unprotected working branches are authorized after checks.

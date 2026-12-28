@@ -14,7 +14,11 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  verify:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [java, editor, journeys, mobile]
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -24,20 +28,49 @@ jobs:
           distribution: zulu
           java-version: '25'
           cache: maven
-      - name: Verify and report coverage
-        run: ./scripts/coverage.sh --batch-mode --no-transfer-progress -Drailix.test.forks=2
-      - name: Upload coverage report
-        if: ${{ !cancelled() && hashFiles('modules/railix-creator/target/site/jacoco-aggregate/index.html') != '' }}
+      - name: Run ${{ matrix.suite }} tests
+        run: ./scripts/coverage.sh --suite ${{ matrix.suite }} --batch-mode --no-transfer-progress -Drailix.test.forks=2
+      - name: Save coverage data
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: coverage-report
-          path: modules/railix-creator/target/site/jacoco-aggregate/
+          name: coverage-${{ matrix.suite }}
+          path: modules/*/target/jacoco*.exec
+          if-no-files-found: error
+          retention-days: 1
       - name: Preserve test failure evidence
         if: failure()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: test-failure-evidence
+          name: test-failure-evidence-${{ matrix.suite }}
           path: |
             modules/*/target/surefire-reports/
             modules/*/target/failsafe-reports*/
             modules/railix-creator/target/browser-diagnostics/
+
+  verify:
+    needs: tests
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Require all test suites
+        if: needs.tests.result != 'success'
+        run: exit 1
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
+        with:
+          distribution: zulu
+          java-version: '25'
+          cache: maven
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: coverage-*
+          path: modules/railix-creator/target/coverage-parts
+      - name: Report combined coverage
+        run: ./scripts/coverage.sh --aggregate --batch-mode --no-transfer-progress
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: coverage-report
+          path: modules/railix-creator/target/site/jacoco-aggregate/
+          if-no-files-found: error

@@ -67,29 +67,22 @@ The checked-in wrapper downloads the pinned Maven version on first use. The norm
 ./mvnw test
 ```
 
-For a focused change, select its public-entrypoint suite without rebuilding the native image:
+For a Creator change, run one test class or method with the upstream smoke tests.
+This skips native packaging and fails if the selected test is missing.
 
 ```sh
-./mvnw -pl modules/railix-creator -am -Dtest=RailixValueNullContractTest,PeerFramesTest,PeerChannelTest,PrimitiveStepsCreatorProjectE2eTest,CreatorEditorE2eTest -Dsurefire.failIfNoSpecifiedTests=false test
+./scripts/test-creator.sh TransformGeneratedE2eTest
+./scripts/test-creator.sh 'RailixCreatorDataWorkbenchBrowserIT#inspectorFitsDesktopAndMobileViewport'
 ```
 
-For UI work, compile the reactor and run its browser suite directly:
+Focused browser tests use the desktop viewport by default. For asynchronous UI changes,
+use Playwright's retrying assertions to wait for the visible result after a canvas refresh.
+
+Before opening or merging a pull request, run all suites in one checkout with
+`clean verify`, including packaging and both browser viewports.
 
 ```sh
-./mvnw -pl modules/railix-creator -am test-compile failsafe:integration-test failsafe:verify -Dit.test=CreatorEditorBrowserIT -Dfailsafe.failIfNoSpecifiedTests=false
-```
-
-The focused unit-test command retains upstream smoke suites because each module requires a test.
-Check that the selected suite was discovered.
-Normal verification still requires every configured suite. For asynchronous UI changes, assert
-the visible result with Playwright's retrying assertions; a completed build does not mean its
-canvas refresh has finished.
-
-Before opening or merging a pull request, build and verify every generated application, package,
-and desktop/mobile browser scenario:
-
-```sh
-./mvnw clean verify
+./scripts/coverage.sh --batch-mode --no-transfer-progress -Drailix.test.forks=2
 ```
 
 Maven creates both the executable Creator JAR and the host-native Creator launcher during
@@ -254,8 +247,11 @@ aggregate coverage report but has no coverage check, so an advisory percentage c
 successful developer build into a failure.
 
 Browser E2Es use the system `chrome` channel by default. Set `RAILIX_BROWSER_CHANNEL` to another
-installed Playwright Chromium channel when required by the contributor host. The single GitHub
-Actions workflow runs the same clean verification on every pull request.
+installed Playwright Chromium channel when required by the contributor host. GitHub Actions runs four jobs on separate runners.
+Reproduce one with `./scripts/coverage.sh --suite editor -Drailix.test.forks=2`.
+Choose `java` for unit and generated application tests, `editor` for Editor and World,
+`journeys` for the other desktop tests, or `mobile` for packaging, soak and narrow screens.
+Each job cleans its checkout. Run concurrent jobs in separate directories.
 Explicit viewport matrices run once through the desktop execution. Reserve the `responsive` tag
 for journeys that need an additional run at the configured narrow viewport.
 

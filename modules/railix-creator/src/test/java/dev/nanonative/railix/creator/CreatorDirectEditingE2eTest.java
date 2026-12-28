@@ -13,6 +13,91 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 final class CreatorDirectEditingE2eTest extends CreatorServerE2eSupport {
     @Test
+    void aProcessCanBeJoinedFromAnyUseAndEditedAfterItsFirstStepIsRemoved() throws Exception {
+        final var file = directory.resolve("railix.project.json");
+        Files.writeString(file, threeStepProject());
+        try (var server = start(file)) {
+            final URI uri = server.baseUri();
+            action(uri, """
+                    {"kind":"patch","creator":{"steps":{"one":{"name":"Clean"}}},"project":{"nodes":{
+                      "one":{"id":"one","use":"railix.field-manipulation","inputs":{"steps":[{"use":"text.trim","inputs":{}}]}}
+                    }}}
+                    """);
+            action(uri, """
+                    {"kind":"process","id":"clean","from":"one","node":"two","input":"steps"}
+                    """);
+            action(uri, """
+                    {"kind":"process","from":"two","node":"three","input":"steps"}
+                    """);
+            action(uri, """
+                    {"kind":"delete","node":"one"}
+                    """);
+            final String before = Files.readString(file);
+            assertThat(before).containsOnlyOnce("two.next").doesNotContain("\"id\":\"one\"");
+            action(uri, """
+                    {"kind":"patch","project":{"nodes":{
+                      "three":{"id":"three","use":"railix.field-manipulation","inputs":{
+                        "field":["context","result"],"steps":[{"use":"text.lowercase","inputs":{}}]}}
+                    }}}
+                    """);
+            final var nodes = (RailixValue.ArrayValue) object(Files.readString(file)).values().get("nodes");
+            assertThat(nodes.values()).contains(
+                    object("""
+                            {"id":"two","use":"railix.field-manipulation","inputs":{"steps":[{"use":"text.lowercase","inputs":{}}]}}
+                            """),
+                    object("""
+                            {"id":"three","use":"railix.field-manipulation","inputs":{
+                              "field":["context","result"],"steps":[{"use":"text.lowercase","inputs":{}}]}}
+                            """));
+            action(uri, "{\"kind\":\"undo\"}");
+            assertThat(Files.readString(file)).isEqualTo(before);
+            action(uri, "{\"kind\":\"detach\",\"node\":\"two\"}");
+            assertThat(Files.readString(file)).isEqualTo(before);
+            assertThat(Files.readString(directory.resolve("railix.creator.json"))).doesNotContain("\"reuse\"");
+        }
+    }
+
+    @Test
+    void invalidProcessChoicesAndConflictingEditsLeaveTheSavedApplicationUnchanged() throws Exception {
+        final var file = directory.resolve("railix.project.json");
+        Files.writeString(file, threeStepProject());
+        try (var server = start(file)) {
+            final URI uri = server.baseUri();
+            action(uri, """
+                    {"kind":"patch","project":{"nodes":{
+                      "one":{"id":"one","use":"railix.field-manipulation","inputs":{"steps":[{"use":"text.trim","inputs":{}}]}}
+                    }}}
+                    """);
+            action(uri, """
+                    {"kind":"process","id":"clean","from":"one","node":"two","input":"steps"}
+                    """);
+            final String project = Files.readString(file);
+            final var creator = directory.resolve("railix.creator.json");
+            final String metadata = Files.readString(creator);
+            final var view = object(request(uri, "GET", "/api/editor?node=two", "").body());
+            for (final String command : List.of(
+                    "{\"kind\":\"process\",\"node\":\"two\",\"from\":\"two\",\"input\":\"steps\"}",
+                    "{\"kind\":\"process\",\"node\":\"two\",\"from\":\"three\",\"input\":\"steps\"}",
+                    "{\"kind\":\"process\",\"node\":\"two\",\"from\":\"one\",\"input\":\"field\"}",
+                    "{\"kind\":\"process\",\"node\":\"two\",\"from\":\"command\",\"input\":\"steps\"}",
+                    "{\"kind\":\"reuse\",\"node\":\"two\",\"from\":\"three.next\",\"id\":\"overlap\"}",
+                    """
+                    {"kind":"patch","project":{"nodes":{
+                      "one":{"id":"one","use":"railix.field-manipulation","inputs":{"steps":[]}},
+                      "two":{"id":"two","use":"railix.field-manipulation","inputs":{"steps":[{"use":"text.uppercase","inputs":{}}]}}
+                    }}}
+                    """)) {
+                final var reply = request(uri, "POST", "/api/editor", RailixJson.write(RailixValue.object(Map.of(
+                        "revision", view.values().get("revision"), "creator_revision", view.values().get("creator_revision"),
+                        "command", object(command)))));
+                assertThat(reply.statusCode()).as(command).isEqualTo(422);
+                assertThat(Files.readString(file)).isEqualTo(project);
+                assertThat(Files.readString(creator)).isEqualTo(metadata);
+            }
+        }
+    }
+
+    @Test
     void groupSelectionPreviewsWithoutWritingAndUndoRestoresTheWholeAction() throws Exception {
         final var file = directory.resolve("railix.project.json");
         Files.writeString(file, threeStepProject());

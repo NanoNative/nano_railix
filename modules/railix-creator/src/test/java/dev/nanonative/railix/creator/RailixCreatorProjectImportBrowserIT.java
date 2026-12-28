@@ -16,8 +16,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 final class RailixCreatorProjectImportBrowserIT extends RailixCreatorBrowserSupport {
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void successfulReplacementDoesNotNeedTheUnusedResponseBody() throws Exception {
-        openProject(fourStepProject());
         openImport();
         upload();
         final var replacements = new ArrayList<String>();
@@ -42,8 +42,8 @@ final class RailixCreatorProjectImportBrowserIT extends RailixCreatorBrowserSupp
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void homeCameraResizingDoesNotCloseANewImportPanel() {
-        openProject(fourStepProject());
         final var held = new ArrayList<Route>();
         page.route("**/api/scene?**", route -> {
             if (route.request().url().contains("focus=app")) held.add(route); else route.resume();
@@ -95,8 +95,8 @@ final class RailixCreatorProjectImportBrowserIT extends RailixCreatorBrowserSupp
 
     @Test
     @Tag("responsive")
+    @Tag(FOUR_STEP_PROJECT)
     void projectImportKeepsItsDraftAcrossNavigationWithoutReplacingAnything() throws Exception {
-        openProject(fourStepProject());
         final String before = Files.readString(directory.resolve("project.json"));
         assertThat(page.locator("#project-menu").isVisible()).isTrue();
         openImport();
@@ -119,8 +119,8 @@ final class RailixCreatorProjectImportBrowserIT extends RailixCreatorBrowserSupp
 
     @Test
     @Tag("responsive")
+    @Tag(FOUR_STEP_PROJECT)
     void replacementShowsItsTargetAndRefreshesTheWholeEditor() throws Exception {
-        openProject(fourStepProject());
         selectWorldNode("app");
         page.locator("#project-id").fill("before-import");
         page.locator("#project-id").press("Tab");
@@ -149,8 +149,8 @@ final class RailixCreatorProjectImportBrowserIT extends RailixCreatorBrowserSupp
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void replacementIsExclusiveWhileTheRealRequestIsPending() throws Exception {
-        openProject(fourStepProject());
         selectWorldNode("one");
         openImport();
         upload();
@@ -186,8 +186,8 @@ final class RailixCreatorProjectImportBrowserIT extends RailixCreatorBrowserSupp
 
     @ParameterizedTest
     @ValueSource(strings = {"mutation", "refresh", "unsubmitted"})
+    @Tag(FOUR_STEP_PROJECT)
     void lostReplacementResponseCanRefreshWithoutReplacingTwice(final String boundary) throws Exception {
-        openProject(fourStepProject());
         openImport();
         upload();
         final List<String> replacements = new ArrayList<>();
@@ -235,8 +235,8 @@ final class RailixCreatorProjectImportBrowserIT extends RailixCreatorBrowserSupp
 
     @ParameterizedTest
     @ValueSource(strings = {"oversized", "utf8", "syntax"})
+    @Tag(FOUR_STEP_PROJECT)
     void unreadableFilesNeverBecomeReplacementCandidates(final String failure) throws Exception {
-        openProject(fourStepProject());
         final String before = Files.readString(directory.resolve("project.json"));
         openImport();
         final Path file = directory.resolve("invalid.json");
@@ -260,8 +260,8 @@ final class RailixCreatorProjectImportBrowserIT extends RailixCreatorBrowserSupp
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void rejectedReplacementKeepsTheCurrentApplicationAndItsDraft() throws Exception {
-        openProject(fourStepProject());
         final String before = Files.readString(directory.resolve("project.json"));
         final String pid = applicationPid();
         openImport();

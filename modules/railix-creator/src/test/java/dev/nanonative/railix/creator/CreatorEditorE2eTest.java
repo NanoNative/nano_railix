@@ -108,11 +108,15 @@ final class CreatorEditorE2eTest extends CreatorServerE2eSupport {
                 + "{\"id\":\"cli\",\"use\":\"railix.trigger.cli\",\"inputs\":{},\"examples\":[{\"name\":\"empty\",\"payload\":{\"arguments\":[]}}]}");
         final StringBuilder links = new StringBuilder("{\"from\":\"app.start\",\"to\":\"cli\"},{\"from\":\"cli.next\",\"to\":\"s0\"}");
         for (int i = 0; i < 80; i++) {
-            nodes.append(",{\"id\":\"s").append(i).append("\",\"use\":\"railix.field-manipulation\",\"inputs\":{}}");
+            nodes.append(",{\"id\":\"s").append(i).append("\",\"use\":\"railix.field-manipulation\",")
+                    .append("\"inputs\":{\"steps\":[{\"use\":\"text.trim\",\"inputs\":{}}]}}");
             links.append(",{\"from\":\"s").append(i).append(".next\",\"to\":\"")
                     .append(i == 79 ? "end" : "s" + (i + 1)).append("\"}");
         }
         Files.writeString(path, "{\"format\":1,\"id\":\"editor\",\"nodes\":[" + nodes + "],\"links\":[" + links + "]}");
+        final String names = IntStream.range(0, 80).mapToObj(index -> "\"s" + index + "\":{\"name\":\"Clean\"}")
+                .collect(Collectors.joining(","));
+        Files.writeString(directory.resolve("railix.creator.json"), "{\"format\":2,\"groups\":[],\"steps\":{" + names + "}}");
         try (var creator = start(path)) {
             final var response = request(creator.baseUri(), "GET", "/api/editor?node=s40", "");
             assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
@@ -124,6 +128,13 @@ final class CreatorEditorE2eTest extends CreatorServerE2eSupport {
             assertThat(child(info, "s40").values().get("index")).isEqualTo(RailixValue.number(42));
             assertThat(child(info, "s40").values().get("trigger")).isEqualTo(RailixValue.string("cli"));
             assertThat(child(result, "workspace").values().get("step_count")).isEqualTo(RailixValue.number(82));
+            final var field = child(child(child(child(result, "editor"), "process"), "fields"), "steps");
+            assertThat(((RailixValue.ArrayValue) field.values().get("options")).values()).hasSize(64);
+            assertThat(field.values().get("matches")).isEqualTo(RailixValue.number(79));
+            final var last = object(request(creator.baseUri(), "GET", "/api/editor?node=s40&offset=64", "").body());
+            final var remaining = child(child(child(child(last, "editor"), "process"), "fields"), "steps");
+            assertThat(((RailixValue.ArrayValue) remaining.values().get("options")).values()).hasSize(15);
+            assertThat(remaining.values().get("options").toString()).contains("Clean (80 of 80)");
         }
     }
 

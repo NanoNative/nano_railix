@@ -29,6 +29,8 @@ final class CreatorEditor {
     private final Map<String, RailixValue> info = new LinkedHashMap<>();
     private final Map<String, RailixValue> used = new LinkedHashMap<>();
     private final Map<String, RailixValue> groupCounts = new HashMap<>();
+    private final Map<List<String>, List<RailixValue>> processes = new HashMap<>();
+    private final Map<String, String> processOwners = new HashMap<>();
     private final Set<String> triggers = new LinkedHashSet<>();
     private final StepCatalog catalog;
 
@@ -75,9 +77,39 @@ final class CreatorEditor {
         }
         int index = 0;
         final var styles = object(metadata, "steps");
+        // Index named programs once per saved revision. The picker only needs names and stable IDs.
+        final Set<String> linked = new LinkedHashSet<>();
+        for (final var value : array(metadata, "reuse")) {
+            final var family = (RailixValue.ObjectValue) value;
+            final String input = text(family, "input");
+            final var placements = array(family, "uses");
+            String owner = "";
+            for (final var item : placements) {
+                final var members = object((RailixValue.ObjectValue) item, "members");
+                for (final var member : members.values().values()) {
+                    final String id = ((RailixValue.StringValue) member).value();
+                    linked.add(id);
+                    if (input.isEmpty()) continue;
+                    if (owner.isEmpty()) {
+                        owner = id;
+                        addProcess(id, input, displayName(id));
+                    }
+                    processOwners.put(id, owner);
+                }
+            }
+        }
         final Map<String, int[]> groups = new HashMap<>();
         final Map<String, Set<String>> groupRoutes = new HashMap<>();
         for (final String id : nodes.keySet()) {
+            final String name = text(object(styles, id), "name");
+            if (!name.isEmpty() && !linked.contains(id)) {
+                final var node = nodes.get(id);
+                final var definition = catalog.find(text(node, "use")).orElseThrow();
+                if (definition.kind() == StepDefinition.Kind.STEP) for (final var field : definition.inputs()) {
+                    if (field.input() instanceof StepDefinition.StepsInput && !array(object(node, "inputs"), field.name()).isEmpty())
+                        addProcess(id, field.name(), name);
+                }
+            }
             final Set<String> sources = owners.getOrDefault(id, Set.of());
             info.put(id, RailixValue.object(Map.of("index", RailixValue.number(index++),
                     "trigger", RailixValue.string(sources.stream().findFirst().orElse("")),
@@ -93,6 +125,7 @@ final class CreatorEditor {
                 }
             }
         }
+        processes.replaceAll((key, items) -> distinctLabels(items));
         final Set<String> grouped = new LinkedHashSet<>();
         for (final String id : nodes.keySet()) {
             final String group = text(object(styles, id), "group");
@@ -110,6 +143,11 @@ final class CreatorEditor {
                 "steps", RailixValue.number(counts[0]), "regions", RailixValue.number(counts[1]),
                 "routes", RailixValue.array(groupRoutes.getOrDefault(id, Set.of()).stream().sorted().limit(4)
                         .<RailixValue>map(RailixValue::string).toList())))));
+    }
+
+    private void addProcess(final String id, final String input, final String name) {
+        processes.computeIfAbsent(List.of(text(nodes.get(id), "use"), input), ignored -> new ArrayList<>()).add(RailixValue.object(Map.of(
+                "id", RailixValue.string(id), "name", RailixValue.string(name))));
     }
 
     boolean matches(final String source, final RailixValue.ObjectValue metadata) {
@@ -214,6 +252,33 @@ final class CreatorEditor {
             }
         }
         editor.put("reuse", RailixValue.object(Map.of("count", RailixValue.number(useIds.size()), "uses", RailixValue.array(distinctLabels(uses)), "group", RailixValue.string(reuseGroup))));
+        if (!processes.isEmpty() && (useIds.isEmpty() || processOwners.containsKey(selected))) {
+            final String owner = processOwners.getOrDefault(selected, "");
+            final Map<String, RailixValue> choices = new LinkedHashMap<>();
+            final String provider = text(nodes.get(selected), "use");
+            for (final var field : catalog.find(provider).orElseThrow().inputs()) {
+                final var options = processes.get(List.of(provider, field.name()));
+                if (options == null) continue;
+                final List<RailixValue> page = new ArrayList<>();
+                int matches = 0;
+                boolean shared = false;
+                for (final var item : options) {
+                    final String id = text((RailixValue.ObjectValue) item, "id");
+                    if (id.equals(owner)) {
+                        page.add(item);
+                        shared = true;
+                    } else if (!id.equals(selected) && !array(object(nodes.get(id), "inputs"), field.name()).isEmpty()) {
+                        if (matches >= offset && matches < offset + 64) page.add(item);
+                        matches++;
+                    }
+                }
+                if (!shared && (!owner.isEmpty() || matches == 0)) continue;
+                choices.put(field.name(), RailixValue.object(Map.of("options", RailixValue.array(page),
+                        "matches", RailixValue.number(matches))));
+            }
+            if (!choices.isEmpty()) editor.put("process", RailixValue.object(Map.of("node", RailixValue.string(selected),
+                    "owner", RailixValue.string(owner), "fields", RailixValue.object(choices))));
+        }
         editor.put("sources", RailixValue.array(sources.stream().<RailixValue>map(value -> {
             final String id = ((RailixValue.StringValue) value).value();
             return RailixValue.object(Map.of("id", value, "name", RailixValue.string(displayName(id))));

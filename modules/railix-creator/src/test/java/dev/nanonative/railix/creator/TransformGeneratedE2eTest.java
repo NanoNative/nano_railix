@@ -72,11 +72,13 @@ final class TransformGeneratedE2eTest {
                 Arguments.of("number", "true", "1"),
                 Arguments.of("number", "false", "0"),
                 Arguments.of("number", "\"1.25e2\"", "125"),
+                Arguments.of("number", "\"1e-1022\"", "1e-1022"),
                 Arguments.of("number", "\"+42\"", "42"),
                 Arguments.of("number", "\"001.20\"", "1.2"),
                 Arguments.of("integer", "\"42\"", "42"),
                 Arguments.of("integer", "42.0", "42"),
                 Arguments.of("integer", "\"9007199254740993123456789\"", "9007199254740993123456789"),
+                Arguments.of("integer", "\"1e1023\"", "1e1023"),
                 Arguments.of("boolean", "true", "true"),
                 Arguments.of("boolean", "\"true\"", "true"),
                 Arguments.of("boolean", "\"false\"", "false"),
@@ -91,6 +93,11 @@ final class TransformGeneratedE2eTest {
                 Arguments.of("object", "{\"a\":[1,true,null]}", "{\"a\":[1,true,null]}"),
                 Arguments.of("timestamp_utc_millis", "\"2026-01-01T00:00:00Z\"", "1767225600000"),
                 Arguments.of("timestamp_utc_millis", "\"2026-01-01T01:00:00+01:00\"", "1767225600000"),
+                Arguments.of("timestamp_utc_millis", "\"2024-02-29T01:00:00+01:00\"", "1709164800000"),
+                Arguments.of("timestamp_utc_millis", "\"1969-12-31T23:59:59.999999Z\"", "-1"),
+                Arguments.of("timestamp_utc_millis", "\"1970-01-01T00:00:00.000999Z\"", "0"),
+                Arguments.of("timestamp_utc_millis", "\"-292275055-05-16T16:47:04.192Z\"", Long.toString(Long.MIN_VALUE)),
+                Arguments.of("timestamp_utc_millis", "\"+292278994-08-17T07:12:55.807Z\"", Long.toString(Long.MAX_VALUE)),
                 Arguments.of("timestamp_utc_millis", "1800000000", "1800000000"),
                 Arguments.of("timestamp_utc_millis", "\"0\"", "0"),
                 Arguments.of("json_text", "{\"z\":1,\"a\":false}", "\"{\\\"a\\\":false,\\\"z\\\":1}\""),
@@ -108,9 +115,11 @@ final class TransformGeneratedE2eTest {
         final var without = run(type, value);
         assertThat(without.values().get("route")).isEqualTo(RailixValue.string("invalid"));
         assertThat(without.values().get("result")).isEqualTo(RailixValue.string("unchanged"));
+        assertThat(without.values().get("value")).isEqualTo(json(value));
         final var with = run(type + "_fallback", value);
         assertThat(with.values().get("route")).isEqualTo(RailixValue.string("ok"));
         assertThat(with.values().get("result")).isEqualTo(json(FALLBACKS.get(type)));
+        assertThat(with.values().get("value")).isEqualTo(json(value));
     }
 
     static Stream<Arguments> invalidConversions() {
@@ -118,6 +127,7 @@ final class TransformGeneratedE2eTest {
                 Arguments.of("number", "\"oops\""), Arguments.of("number", "\"NaN\""),
                 Arguments.of("number", "\"\""), Arguments.of("number", "\" \""),
                 Arguments.of("number", "\"Infinity\""), Arguments.of("number", "[]"),
+                Arguments.of("number", "\"1e-1023\""), Arguments.of("integer", "\"1e1024\""),
                 Arguments.of("number", "\"1e999999999\""), Arguments.of("integer", "42.5"),
                 Arguments.of("integer", "\"42.5\""), Arguments.of("boolean", "\"unknown\""),
                 Arguments.of("boolean", "2"), Arguments.of("boolean", "1.5"),
@@ -125,6 +135,11 @@ final class TransformGeneratedE2eTest {
                 Arguments.of("object", "[]"), Arguments.of("object", "\"{\\\"a\\\":1}\""),
                 Arguments.of("timestamp_utc_millis", "\"2026-01-01T00:00:00\""),
                 Arguments.of("timestamp_utc_millis", "\"2026-02-30T00:00:00Z\""),
+                Arguments.of("timestamp_utc_millis", "\"2023-02-29T00:00:00Z\""),
+                Arguments.of("timestamp_utc_millis", "\"2024-01-01T00:00:00+18:01\""),
+                Arguments.of("timestamp_utc_millis", "\"-292275055-05-16T16:47:04.191Z\""),
+                Arguments.of("timestamp_utc_millis", "\"+292278994-08-17T07:12:55.808Z\""),
+                Arguments.of("timestamp_utc_millis", "-9223372036854775809"),
                 Arguments.of("timestamp_utc_millis", "9223372036854775808"),
                 Arguments.of("timestamp_utc_millis", "1.5"),
                 Arguments.of("timestamp_utc_millis", "true"),
@@ -150,6 +165,33 @@ final class TransformGeneratedE2eTest {
     void configuredFallbackDoesNotReplaceAValidConversion() throws Exception {
         assertThat(run("integer_fallback", "\"123\"").values().get("result")).isEqualTo(RailixValue.number(123));
         assertThat(run("text_fallback", "\"\"").values().get("result")).isEqualTo(RailixValue.string(""));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"number", "integer"})
+    void signedIntegersFitAtTheDigitLimitAndFailOneDigitOver(final String type) throws Exception {
+        final String signed = "-" + "9".repeat(RailixData.MAX_CANONICAL_NUMBER_CHARACTERS);
+        final var boundary = run(type, RailixJson.write(RailixValue.string(signed)));
+        assertThat(boundary.values().get("route")).isEqualTo(RailixValue.string("ok"));
+        assertThat(boundary.values().get("result")).isEqualTo(json(signed));
+
+        final String overflow = RailixJson.write(RailixValue.string(signed + "9"));
+        final var rejected = run(type, overflow);
+        assertThat(rejected.values().get("route")).isEqualTo(RailixValue.string("invalid"));
+        assertThat(rejected.values().get("result")).isEqualTo(RailixValue.string("unchanged"));
+        final var fallback = run(type + "_fallback", overflow);
+        assertThat(fallback.values().get("route")).isEqualTo(RailixValue.string("ok"));
+        assertThat(fallback.values().get("result")).isEqualTo(RailixValue.number(0));
+    }
+
+    @Test
+    void validLongNumbersStillConvertAfterAnOversizedNumber() throws Exception {
+        final String zeros = "0".repeat(4_096);
+        final var rejected = run("number", "\"" + "9".repeat(4_096) + "\"");
+        assertThat(rejected.values().get("route")).isEqualTo(RailixValue.string("invalid"));
+        assertThat(rejected.values().get("result")).isEqualTo(RailixValue.string("unchanged"));
+        assertThat(run("number", "\"+" + zeros + "123\"").values().get("result")).isEqualTo(RailixValue.number(123));
+        assertThat(run("number", "\"1" + zeros + "e-4096\"").values().get("result")).isEqualTo(RailixValue.number(1));
     }
 
     @Test

@@ -11,12 +11,24 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.text.Normalizer;
+import java.time.DateTimeException;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeFormatterBuilder;
+import java.time.format.ResolverStyle;
+import java.time.temporal.TemporalQueries;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 
 /** Stateless primitive implementations kept separate from Creator catalog metadata. */
 public final class PrimitiveStepHandlers {
@@ -44,6 +56,34 @@ public final class PrimitiveStepHandlers {
         }
     }
 
+    public static final class CamelCase {
+        /** Formats the input value in camel case. */
+        public static StepResult process(final StepInput configuration, final StepInput input) {
+            return identifier(input, "", false);
+        }
+    }
+
+    public static final class PascalCase {
+        /** Formats the input value in pascal case. */
+        public static StepResult process(final StepInput configuration, final StepInput input) {
+            return identifier(input, "", true);
+        }
+    }
+
+    public static final class SnakeCase {
+        /** Formats the input value in snake case. */
+        public static StepResult process(final StepInput configuration, final StepInput input) {
+            return identifier(input, "_", false);
+        }
+    }
+
+    public static final class KebabCase {
+        /** Formats the input value in kebab case. */
+        public static StepResult process(final StepInput configuration, final StepInput input) {
+            return identifier(input, "-", false);
+        }
+    }
+
     public static final class NormalizeSpace {
         public static StepResult process(final StepInput configuration, final StepInput input) {
             return unary(input, value -> RailixValue.string(normalizeSpace(text(value))));
@@ -68,6 +108,33 @@ public final class PrimitiveStepHandlers {
         }
     }
 
+    public static final class TextIsBlank {
+        /** Tests whether the value is empty or consists entirely of Java whitespace. */
+        public static StepResult process(final StepInput configuration, final StepInput input) {
+            return value(RailixValue.bool(text(input.value("value")).isBlank()));
+        }
+    }
+
+    public static final class RemovePrefix {
+        /** Removes a matching literal prefix once. */
+        public static StepResult process(final StepInput configuration, final StepInput input) {
+            final String source = text(input.value("value"));
+            final String prefix = text(input.value("prefix"));
+            return value(RailixValue.string(source.startsWith(prefix)
+                    ? source.substring(prefix.length()) : source));
+        }
+    }
+
+    public static final class RemoveSuffix {
+        /** Removes a matching literal suffix once. */
+        public static StepResult process(final StepInput configuration, final StepInput input) {
+            final String source = text(input.value("value"));
+            final String suffix = text(input.value("suffix"));
+            return value(RailixValue.string(source.endsWith(suffix)
+                    ? source.substring(0, source.length() - suffix.length()) : source));
+        }
+    }
+
     public static final class Contains {
         public static StepResult process(final StepInput configuration, final StepInput input) {
             return predicate(input, text(input.value("value")).contains(text(input.value("needle"))));
@@ -86,6 +153,45 @@ public final class PrimitiveStepHandlers {
         }
     }
 
+    /** Extracts a half-open range from the original text without splitting it into pieces. */
+    public static final class Substring {
+        /** Returns the selected text, including an empty selection, or the fallback or invalid for missing bounds. */
+        public static StepResult process(final StepInput configuration, final StepInput input) {
+            final String source = input.string("value");
+            return configuration.textRange("from", "to", source)
+                    .map(range -> value(RailixValue.string(source.substring(range.start(), range.end()))))
+                    .orElseGet(() -> invalid(input));
+        }
+    }
+
+    public static final class TextToBoolean {
+        /** Accepts exact JSON boolean literals, otherwise uses the fallback or returns invalid. */
+        public static StepResult process(final StepInput configuration, final StepInput input) {
+            return switch (text(input.value("value"))) {
+                case "true" -> value(RailixValue.bool(true));
+                case "false" -> value(RailixValue.bool(false));
+                default -> invalid(input);
+            };
+        }
+    }
+
+    public static final class NumberToBoolean {
+        /** Accepts zero and one, otherwise uses the fallback or returns invalid. */
+        public static StepResult process(final StepInput configuration, final StepInput input) {
+            final BigDecimal source = number(input.value("value"));
+            if (source.signum() == 0) return value(RailixValue.bool(false));
+            if (source.compareTo(BigDecimal.ONE) == 0) return value(RailixValue.bool(true));
+            return invalid(input);
+        }
+    }
+
+    public static final class NumberIsInteger {
+        /** Tests for a whole number without rounding to floating point. */
+        public static StepResult process(final StepInput configuration, final StepInput input) {
+            return value(RailixValue.bool(number(input.value("value")).stripTrailingZeros().scale() <= 0));
+        }
+    }
+
     public static final class TextToNumber {
         public static StepResult process(final StepInput configuration, final StepInput input) {
             final String source = text(input.value("value"));
@@ -93,7 +199,7 @@ public final class PrimitiveStepHandlers {
                     || source.charAt(source.length() - 1) < '0'
                     || source.charAt(source.length() - 1) > '9'
                     || source.charAt(0) != '-' && (source.charAt(0) < '0' || source.charAt(0) > '9')) {
-                return StepResult.outcome("invalid");
+                return invalid(input);
             }
             final RailixData.Result parsed = RailixData.normalize(
                     RailixData.Format.JSON,
@@ -101,8 +207,7 @@ public final class PrimitiveStepHandlers {
             );
             return parsed instanceof RailixData.Normalized normalized
                     && normalized.value() instanceof RailixValue.NumberValue number
-                    ? StepResult.outcome("ok").output("value", number)
-                    : StepResult.outcome("invalid");
+                    ? value(number) : invalid(input);
         }
     }
 
@@ -186,6 +291,25 @@ public final class PrimitiveStepHandlers {
         }
     }
 
+    public static final class RemoveNulls {
+        /** Drops only top-level nulls and preserves list order. */
+        public static StepResult process(final StepInput configuration, final StepInput input) {
+            final var source = (RailixValue.ArrayValue) input.value("value");
+            if (!source.values().contains(RailixValue.nullValue())) return value(source);
+            return value(RailixValue.array(source.values().stream()
+                    .filter(item -> !(item instanceof RailixValue.NullValue)).toList()));
+        }
+    }
+
+    public static final class ObjectKeys {
+        /** Lists keys in canonical JSON order. */
+        public static StepResult process(final StepInput configuration, final StepInput input) {
+            final var source = (RailixValue.ObjectValue) input.value("value");
+            return value(RailixValue.array(source.values().keySet().stream()
+                    .sorted().<RailixValue>map(RailixValue::string).toList()));
+        }
+    }
+
     public static final class ListReverse {
         public static StepResult process(final StepInput configuration, final StepInput input) {
             final List<RailixValue> source = ((RailixValue.ArrayValue) input.value("value")).values();
@@ -243,6 +367,117 @@ public final class PrimitiveStepHandlers {
                             .divide(BigDecimal.valueOf(100), 0, RoundingMode.CEILING)
                             .intValueExact() - 1;
             return value(ordered.get(rank));
+        }
+    }
+
+    /** Formats an instant or a calendar date, defaulting to ISO. */
+    public static final class ToDate {
+        /** Formats the date in the selected zone, or the source's date when no zone was supplied. */
+        public static StepResult process(final StepInput configuration, final StepInput input) {
+            return Temporal.DATE.convert(configuration, input);
+        }
+    }
+
+    /** Projects an instant or a clock reading onto a millisecond clock. */
+    public static final class ToTime {
+        /** Returns HH:mm:ss.SSS without borrowing the server's date or zone. */
+        public static StepResult process(final StepInput configuration, final StepInput input) {
+            return Temporal.TIME.convert(configuration, input);
+        }
+    }
+
+    /** Resolves unambiguous instants to epoch milliseconds. */
+    public static final class ToTimestamp {
+        /** Returns a signed, integral millisecond count without rounding or guessing a unit. */
+        public static StepResult process(final StepInput configuration, final StepInput input) {
+            return Temporal.TIMESTAMP.convert(configuration, input);
+        }
+    }
+
+    private enum Temporal {
+        DATE, TIME, TIMESTAMP;
+
+        private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss.SSS", Locale.ROOT);
+        private static final DateTimeFormatter DOTTED = strict("dd.MM.uuuu");
+        private static final DateTimeFormatter DAY_FIRST = strict("dd/MM/uuuu");
+        private static final DateTimeFormatter MONTH_FIRST = strict("MM/dd/uuuu");
+        private static final DateTimeFormatter COMPACT = strict("uuuuMMdd");
+        private static final DateTimeFormatter DATE_TIME = new DateTimeFormatterBuilder()
+                .append(DateTimeFormatter.ISO_LOCAL_DATE_TIME).optionalStart().appendOffsetId().optionalEnd()
+                .toFormatter(Locale.ROOT).withResolverStyle(ResolverStyle.STRICT);
+        private static final Pattern EPOCH = Pattern.compile("[+-]?[0-9]++(?:\\.[0-9]++)?");
+
+        static DateTimeFormatter strict(final String pattern) {
+            return DateTimeFormatter.ofPattern(pattern, Locale.ROOT).withResolverStyle(ResolverStyle.STRICT);
+        }
+
+        StepResult convert(final StepInput configuration, final StepInput input) {
+            final RailixValue source = input.value("value");
+            try {
+                if (source instanceof RailixValue.StringValue raw
+                        && raw.value().length() > RailixData.MAX_CANONICAL_NUMBER_CHARACTERS) return invalid(input);
+                final Optional<ZoneId> zone = configuration.optionalValue("zone")
+                        .map(PrimitiveStepHandlers::text).map(ZoneId::of);
+                if (source instanceof RailixValue.NumberValue || EPOCH.matcher(text(source)).matches()) {
+                    final BigDecimal count = source instanceof RailixValue.NumberValue numeric
+                            ? numeric.value() : new BigDecimal(text(source));
+                    final boolean seconds = configuration.option("unit").equals("seconds");
+                    final long millis = (seconds ? count.scaleByPowerOfTen(3) : count).longValueExact();
+                    if (this == TIMESTAMP) return value(RailixValue.number(millis));
+                    return project(configuration, LocalDateTime.ofInstant(Instant.ofEpochMilli(millis), zone.orElse(ZoneOffset.UTC)));
+                }
+
+                final String raw = text(source);
+                if (raw.indexOf('T') < 0) {
+                    if (this == TIME && zone.isEmpty()) return clock(LocalTime.parse(raw), input);
+                    if (this != DATE) return invalid(input);
+                    final DateTimeFormatter format = raw.indexOf('.') >= 0 ? DOTTED
+                            : raw.indexOf('/') < 0 ? DateTimeFormatter.ISO_LOCAL_DATE
+                            : switch (configuration.option("date_order")) {
+                                case "day_first" -> DAY_FIRST;
+                                case "month_first" -> MONTH_FIRST;
+                                default -> DateTimeFormatter.ISO_LOCAL_DATE;
+                            };
+                    return date(configuration, LocalDate.parse(raw, format));
+                }
+
+                final var parsed = DATE_TIME.parse(raw);
+                final LocalDateTime local = LocalDateTime.from(parsed);
+                if (this != DATE && local.getNano() % 1_000_000 != 0) return invalid(input);
+                final ZoneOffset offset = parsed.query(TemporalQueries.offset());
+                if (offset != null) {
+                    if (this == TIMESTAMP) return value(RailixValue.number(local.toInstant(offset).toEpochMilli()));
+                    return project(configuration, zone.isPresent() ? LocalDateTime.ofInstant(local.toInstant(offset), zone.get()) : local);
+                }
+                if (zone.isEmpty()) return this == TIMESTAMP ? invalid(input) : project(configuration, local);
+                final List<ZoneOffset> offsets = zone.get().getRules().getValidOffsets(local);
+                if (offsets.size() != 1) return invalid(input);
+                return this == TIMESTAMP ? value(RailixValue.number(local.toInstant(offsets.getFirst()).toEpochMilli()))
+                        : project(configuration, local);
+            } catch (final DateTimeException | ArithmeticException | NumberFormatException invalid) {
+                return invalid(input);
+            }
+        }
+
+        StepResult project(final StepInput configuration, final LocalDateTime local) {
+            return this == DATE ? date(configuration, local.toLocalDate()) : value(RailixValue.string(CLOCK.format(local)));
+        }
+
+        static StepResult date(final StepInput configuration, final LocalDate date) {
+            final String result = switch (configuration.option("output_format")) {
+                case "dd.MM.yyyy" -> DOTTED.format(date);
+                case "dd/MM/yyyy" -> DAY_FIRST.format(date);
+                case "MM/dd/yyyy" -> MONTH_FIRST.format(date);
+                case "yyyyMMdd" -> COMPACT.format(date);
+                case "custom" -> strict(configuration.selected("output_format").string("pattern")
+                        .replace("yyyy", "uuuu")).format(date);
+                default -> date.toString();
+            };
+            return value(RailixValue.string(result));
+        }
+
+        static StepResult clock(final LocalTime time, final StepInput input) {
+            return time.getNano() % 1_000_000 == 0 ? value(RailixValue.string(CLOCK.format(time))) : invalid(input);
         }
     }
 
@@ -315,6 +550,40 @@ public final class PrimitiveStepHandlers {
         public static StepResult process(final StepInput configuration, final StepInput input) {
             return predicate(input, !equalValues(input.value("value"), input.value("expected")));
         }
+    }
+
+    private static StepResult invalid(final StepInput input) {
+        return input.optionalValue("fallback").map(PrimitiveStepHandlers::value)
+                .orElseGet(() -> StepResult.outcome("invalid"));
+    }
+
+    private static StepResult identifier(final StepInput input, final String separator, final boolean capitalizeFirst) {
+        final String source = text(input.value("value"));
+        final StringBuilder result = new StringBuilder(source.length());
+        int previous = -1;
+        for (int offset = 0; offset < source.length();) {
+            final int point = source.codePointAt(offset);
+            offset += Character.charCount(point);
+            if (!Character.isLetterOrDigit(point)) {
+                final int type = Character.getType(point);
+                if (previous != -1 && (type == Character.NON_SPACING_MARK
+                        || type == Character.COMBINING_SPACING_MARK || type == Character.ENCLOSING_MARK)) {
+                    result.appendCodePoint(point);
+                } else {
+                    previous = -1;
+                }
+                continue;
+            }
+            // Split "itemID" before I and "HTTPServer" before S.
+            final boolean boundary = previous == -1 || Character.isUpperCase(point)
+                    && (!Character.isUpperCase(previous)
+                    || offset < source.length() && Character.isLowerCase(source.codePointAt(offset)));
+            final boolean capitalize = boundary && (result.isEmpty() ? capitalizeFirst : separator.isEmpty());
+            if (boundary && !result.isEmpty()) result.append(separator);
+            result.appendCodePoint(capitalize ? Character.toTitleCase(point) : Character.toLowerCase(point));
+            previous = point;
+        }
+        return value(RailixValue.string(result.toString()));
     }
 
     private static StepResult unary(

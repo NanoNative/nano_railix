@@ -649,7 +649,7 @@
       this._mapAspect = dimension('--map-aspect', 1.6);
       this._projection = new DOMMatrixReadOnly(getComputedStyle(this._ground).transform);
       this.repaint();
-      if (width === this._size.width && height === this._size.height) { this._revealSelection(); return; }
+      if (width === this._size.width && height === this._size.height) { this.revealSelection(); return; }
       const focus = this._pendingFocus || (this._flightFrame && this._scene?.target?.id);
       const scale = this._focusScale;
       this._cancelFlight();
@@ -666,14 +666,16 @@
         this._focusScale = scale;
         this.refresh();
       }
-      else this._revealSelection();
+      else this.revealSelection();
     }
 
-    _revealSelection() {
+    /** Keep visible selections stationary. Resolve an explicit destination outside this scene. */
+    revealSelection(destination) {
       if(!this._initialized || this._pendingFocus || this._flightFrame
         || this._stage.ownerDocument.querySelector('#audio-panel')?.hidden===false
         || this._stage.ownerDocument.querySelector('#inspector')?.hidden!==false)return;
-      const node=this._sceneNodes?.get(this._callbacks.selectedId?.());
+      const node=this._sceneNodes?.get(destination ?? this._callbacks.selectedId?.());
+      if (!node && destination) return this.focus(destination);
       if(!node || node.kind==='region')return;
       const box=this._screenBounds(node);
       const obscured=box.x<0 || box.y<0 || box.x+box.width>this._size.width || box.y+box.height>this._size.height

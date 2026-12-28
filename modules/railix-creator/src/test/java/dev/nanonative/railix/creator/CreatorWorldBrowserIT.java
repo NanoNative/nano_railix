@@ -407,8 +407,8 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
 
     @ParameterizedTest
     @ValueSource(doubles={0,25_000})
+    @Tag(FOUR_STEP_PROJECT)
     void aSingleMeasuredDurationHasNoArtificialSpread(final double nanos) {
-        openProject(fourStepProject());
         assertThat(page.evaluate("""
                 value=>{
                   const renderer=new RailixCanvas(document.createElement('div'),{sprites:new Map()});
@@ -435,8 +435,8 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void endCapsHaveRoundFootprintsInsteadOfTheStationAspect() {
-        openProject(fourStepProject());
         page.locator("#scope-overview").click();awaitScene();
         assertThat(page.evaluate("""
                 async()=>{
@@ -452,8 +452,8 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void minimapRetainsTopologyWhileItsViewportMoves() {
-        openProject(fourStepProject());
         for(int i=0;i<5;i++)page.locator("#zoom-in").click();
         page.locator("#world-map").waitFor();
         awaitScene();
@@ -548,8 +548,8 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void defaultAtlasKeepsTheSameCullingEnvelopeAcrossPalettes() {
-        openProject(choiceProject());
         final double height = stationBounds("command").height;
         page.locator("#open-settings").click();
         page.locator("#theme-select").selectOption("classic/theme.css");
@@ -560,8 +560,8 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void selectedLabelsDoNotCoverNeighbouringBuildings() {
-        openProject(fourStepProject());
         page.evaluate("""
                 async () => {
                   state.world.dispose();
@@ -751,8 +751,8 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
 
     @ParameterizedTest
     @CsvSource({"true,false","false,false","true,true","false,true"})
+    @Tag(FOUR_STEP_PROJECT)
     void bridgePickingSeparatesTheVisibleDeckFromItsNearbyUnderpass(final boolean forward, final boolean shared) {
-        openProject(fourStepProject());
         page.evaluate("""
                 async settings=>{
                   state.world.dispose();
@@ -873,7 +873,7 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
         page.keyboard().press("Escape");
         finishScene(page.waitForResponse(response -> response.url().contains("focus=shared"),
                 () -> page.evaluate("() => {state.world.focus('shared',1);return true;}")));
-        page.waitForFunction("() => document.querySelector('#graph').dataset.cameraMoving==='false'");
+        page.waitForFunction("() => Number(document.querySelector('#graph').dataset.sceneScale) === 1 && document.querySelector('#graph').dataset.cameraMoving === 'false'");
         final Object original=page.evaluate("async () => (await (await fetch('/api/project')).json()).project");
         if (shared) clickSharedApproach("shared");
         else {
@@ -1836,8 +1836,8 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void canvasBeltOpensInsertionOnTheVisibleRoute() {
-        openProject(fourStepProject());
         final var point = (List<?>) page.evaluate("""
                 () => {
                   const world=state.world,link=world.scene.links.find(item=>item.from==='one' && item.to==='two');
@@ -1856,8 +1856,8 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void canvasZoomKeepsThePointUnderTheCursor() {
-        openProject(fourStepProject());
         page.evaluate("() => void state.world.focus('one',1)");
         awaitScene();
         final BoundingBox before=stationBounds("one");
@@ -1932,8 +1932,8 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void embeddedThemeSpritesAreReleasedOnDisposalWithoutDecorativeSceneNodes() throws IOException {
-        openProject(fourStepProject());
         final List<String> decorativeReads=new ArrayList<>();
         page.onRequest(request->{if(request.url().contains("/scenery-"))decorativeReads.add(request.url());});
         page.reload();
@@ -2121,8 +2121,8 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
 
     @ParameterizedTest
     @CsvSource({"canvas,true", "canvas,false"})
+    @Tag(FOUR_STEP_PROJECT)
     void sharedBridgeKeepsTheActiveArrivalsHighlight(final String variant, final boolean forward) throws IOException {
-        openProject(fourStepProject());
         page.evaluate("""
                 async settings => {
                   state.world.dispose();
@@ -2232,7 +2232,7 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
         assertThat(before).as("Raised parcels, not just moving lights, must be visible").isNotEmpty();
         page.waitForFunction("before=>window.readParcelPixels()!==before",before);
         page.evaluate("() => void window.__renderer.focus('step-0',1)");
-        page.waitForFunction("() => document.querySelector('#graph').dataset.cameraMoving !== 'true'");
+        page.waitForFunction("() => Number(document.querySelector('#graph').dataset.sceneScale) === 1 && document.querySelector('#graph').dataset.cameraMoving === 'false'");
         page.evaluate("() => {Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));}");
         page.waitForFunction("() => document.querySelector('.world-raster').dataset.animated==='false'");
         final String paused=(String)page.locator(".world-raster").evaluate("canvas=>canvas.toDataURL()");
@@ -2357,8 +2357,8 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void buildingFamiliesReplaceIconPlatesAndTheirRaisedFacesRemainSelectable() throws Exception {
-        openProject(choiceProject());
         for (final var entry : Map.of("app", "app", "command", "trigger", "choice", "branch").entrySet()) {
             page.evaluate("id => void state.world.focus(id, 1)", entry.getKey());
             page.waitForFunction("() => document.querySelector('#graph').dataset.cameraMoving === 'false'");
@@ -2418,8 +2418,8 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void zoomScalesDetailedMachinesWithTheCamera() {
-        openProject(fourStepProject());
         page.evaluate("() => void state.world.focus('one')");
         page.waitForFunction("() => document.querySelector('#graph').dataset.cameraMoving === 'false'");
         awaitScene();
@@ -2435,8 +2435,8 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void cameraBatchKeepsThemeProjectionAndPickingAligned() {
-        openProject(fourStepProject());
         page.evaluate("""
                 () => {
                   document.querySelector('#world-plane').style.setProperty('--world-camera','rotateX(45deg) rotateZ(-40deg)');
@@ -2535,8 +2535,8 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void stepOverviewUsesPlainValuesAndAFooterTrashControl() throws IOException {
-        openProject(fourStepProject());
         selectWorldNode("one");
         openInspectorTab("overview");
         assertThat(page.locator("#inspector-identity small").textContent()).startsWith("Step");
@@ -2558,8 +2558,8 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
 
     @ParameterizedTest
     @CsvSource({"app,Application,app", "command,Trigger,trigger"})
+    @Tag(CHOICE_PROJECT)
     void overviewIdentifiesTheSelectedEntryBuilding(final String id, final String type, final String building) {
-        openProject(choiceProject());
         selectWorldNode(id);
         openInspectorTab("overview");
         assertThat(page.locator("#inspector-identity small").textContent()).isEqualTo(type);
@@ -2573,6 +2573,8 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
     void enteredAutomaticGroupStartsAtItsFirstStepWithLocalHalfScale() throws IOException {
         openProject(deepBranchProject(128));
         final String parentZoom = page.locator("#zoom-level").textContent();
+        final var map = page.locator("#world-map");
+        final String parentTitle = map.locator(".map-title").textContent();
         page.locator("[data-group-region-label]").first().click();
         page.waitForFunction("() => new URLSearchParams(state.world.query).has('inside')");
         page.waitForFunction("() => document.querySelector('#graph').dataset.cameraMoving !== 'true'");
@@ -2598,13 +2600,15 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
         page.locator("#leave-group").click();
         page.waitForFunction("() => !new URLSearchParams(state.world.query).has('inside')");
         assertThat(page.locator("#zoom-level").textContent()).isEqualTo(parentZoom);
-        assertThat(page.locator("#world-map").isVisible()).isTrue();
+        // The overview loads in a separate request after the parent scene.
+        map.waitFor();
+        assertThat(map.locator(".map-title").textContent()).isEqualTo(parentTitle);
         assertThat(pageErrors).isEmpty();
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void centralExamplesRemainAvailableWithoutHoverOrSelection() {
-        openProject(choiceProject());
         page.locator("#zoom-fit").click();
         awaitScene();
         final String selected = (String) page.evaluate("() => state.selection.id");
@@ -2646,8 +2650,8 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void changingANeighbourCannotResizeAnUnchangedMachine() {
-        openProject(fourStepProject());
         page.evaluate("""
                 async () => {
                   state.world.dispose();
@@ -2714,8 +2718,8 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
 
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void changingAMachineShapeKeepsItsBranchAxisInPlace() {
-        openProject(choiceProject());
         selectWorldNode("choice");
         openInspectorTab("appearance");
         page.evaluate("""
@@ -2808,8 +2812,8 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void panningDoesNotShiftTheTextureWithinAnIdleBeltCorner() {
-        openProject(fourStepProject());
         assertThat(page.evaluate("""
                 () => {
                   const renderer=new RailixCanvas(document.createElement('div'),{sprites:new Map()});
@@ -2828,8 +2832,8 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(CHOICE_PROJECT)
     void choiceLateralElbowsHaveContinuousSurfacesWithoutAnExternalSplitter() {
-        openProject(choiceProject());
         awaitScene();
         assertThat(((Number)page.evaluate("() => state.world._surface.junctions.length")).intValue()).isGreaterThanOrEqualTo(2);
         assertThat(page.evaluate("() => state.world._surface.junctions.every(item=>item.mask>0 && item.mask<=15 && item.unit>0)"))
@@ -2864,8 +2868,8 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void timePaletteUsesVisibleMeasurementsAndKeepsMissingDistinctFromZero() {
-        openProject(fourStepProject());
         assertThat(page.evaluate("""
                 () => {
                   const renderer=new RailixCanvas(document.createElement('div'),{sprites:new Map()});
@@ -2886,8 +2890,8 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
 
     @Test
     @Tag("browser-diagnostics")
+    @Tag(FOUR_STEP_PROJECT)
     void timingHasAStablePlaceWithoutRelativeHeatOrSelection() {
-        openProject(fourStepProject());
         page.evaluate("""
                 async () => {
                   state.world.dispose();
@@ -2939,8 +2943,8 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void measuredDurationIsReadableWithoutSelectingTheMachine() {
-        openProject(fourStepProject());
         page.evaluate("""
                 async () => {
                   state.world.dispose();
@@ -2966,8 +2970,8 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void applicationPollingDoesNotDuplicateThePendingSelectedStepRead() {
-        openProject(fourStepProject());
         awaitScene();
         page.waitForFunction("() => state.application.examples?.state === 'completed'");
         page.locator("[data-world-id=command]").click();
@@ -3081,8 +3085,8 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
 
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void gridKeepsItsDominantSpacingAcrossAZoomBoundary() {
-        openProject(fourStepProject());
         awaitScene();
         page.evaluate("() => void state.world.zoom(.9999 / Number(new URLSearchParams(state.world.query).get('scale')))");
         awaitScene();
@@ -3138,8 +3142,8 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
 
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
+    @Tag(FOUR_STEP_PROJECT)
     void focusingAStationUsesBoundedMotionAndSceneRequests(final boolean reduced) {
-        openProject(fourStepProject());
         page.emulateMedia(new Page.EmulateMediaOptions().setReducedMotion(reduced
                 ? com.microsoft.playwright.options.ReducedMotion.REDUCE
                 : com.microsoft.playwright.options.ReducedMotion.NO_PREFERENCE));
@@ -3202,8 +3206,8 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
 
     @ParameterizedTest
     @ValueSource(strings = {"zoom", "press", "visibility"})
+    @Tag(FOUR_STEP_PROJECT)
     void aCanvasGestureCancelsAnInProgressFocusFlight(final String gesture) {
-        openProject(fourStepProject());
         awaitScene();
         page.bringToFront();
         page.waitForFunction("() => !document.hidden");
@@ -3236,8 +3240,8 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void fittingInvalidatesAnEarlierFocusBeforeTheFirstAnimationFrame() {
-        openProject(fourStepProject());
         page.evaluate("""
                 () => {
                   const fetch = window.fetch;
@@ -3293,8 +3297,8 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
     @Tag("responsive")
     @Tag("browser-diagnostics")
     @ValueSource(strings = {"ellipse", "triangle", "diamond", "rectangle", "hexagon", "event", "storage", "subsystem"})
+    @Tag(FOUR_STEP_PROJECT)
     void shapeCornersDoNotCaptureClicksOutsideTheirOutline(final String shape) {
-        openProject(fourStepProject());
         final Number status = (Number) page.evaluate("""
                 shape => fetch('/api/creator', {method:'PATCH',headers:mutationHeaders(),body:JSON.stringify({
                   revision:state.creatorVersion, changes:{steps:{one:{shape,aspect:1,roundness:50}}}
@@ -3546,8 +3550,8 @@ final class CreatorWorldBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     @Test
+    @Tag(FOUR_STEP_PROJECT)
     void collapsedGroupMatchesRegularStepFootprint() {
-        openProject(fourStepProject());
         assertThat(page.evaluate("""
                 async () => (await fetch('/api/creator', {
                   method: 'POST', headers: mutationHeaders(), body: JSON.stringify({

@@ -122,8 +122,11 @@ final class RailixPackageIT {
                         processes.size(), (System.nanoTime() - started) / 1_000_000.0);
             }
         }) {
+            // These short-lived JVMs compete for the same cores while publishing one artifact.
+            final Map<String, String> environment = new LinkedHashMap<>(noSystemJavaEnvironment());
+            environment.put("JAVA_TOOL_OPTIONS", "-XX:TieredStopAtLevel=1");
             for (int index = 0; index < 16; index++) {
-                processes.add(startExecutable(noSystemJavaEnvironment(), "run", "concurrent"));
+                processes.add(startExecutable(environment, "run", "concurrent"));
             }
             final List<ProcessResult> results = new ArrayList<>();
             for (final Process process : processes) results.add(awaitExecutable(process));
