@@ -13,10 +13,6 @@ import dev.nanonative.railix.core.util.Sha256;
 import dev.nanonative.railix.core.value.RailixData;
 import dev.nanonative.railix.core.value.RailixJson;
 import dev.nanonative.railix.core.value.RailixValue;
-import dev.nanonative.railix.creator.tools.ApplicationBuilder;
-import dev.nanonative.railix.creator.tools.CustomSteps;
-import dev.nanonative.railix.creator.tools.ExampleAssertions;
-import dev.nanonative.railix.creator.tools.ProjectSources;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -3700,13 +3696,15 @@ public final class CreatorServer implements AutoCloseable {
                 if (!CustomSteps.fingerprint(document).equals(customDocumentFingerprint)) return customSourceConflict();
                 if (!ProjectSources.read(projectFile).source().equals(source)) return customStepConflict("Project files changed outside Creator. Restart before deleting a Step.");
                 final String id = CreatorChanges.text(request, "id");
-                final var saved = CustomSteps.saved(document).stream().filter(step -> step.id().equals(id)).findFirst();
-                if (saved.isEmpty()) return json(404, RailixValue.object(Map.of("message", RailixValue.string("This project has no such custom Step."))));
+                final var selection = CustomSteps.saved(document).stream().filter(step -> step.id().equals(id)).findFirst();
+                if (selection.isEmpty())
+                    return json(404, RailixValue.object(Map.of("message", RailixValue.string("This project has no such custom Step."))));
                 if (customStepUsed(id)) return customStepInUse();
-                final String next = CustomSteps.deletion(document, saved.orElseThrow());
-                if (!document.equals(CustomSteps.read(projectFile))) return customSourceConflict();
-                publishCustomDocument(catalog.withoutDefinition(id), next);
-                recordCustomStepHistory(saved.orElseThrow(), false);
+                final var step = selection.orElseThrow();
+                final var deletion = CustomSteps.deletion(document, step);
+                if (deletion.isEmpty() || !document.equals(CustomSteps.read(projectFile))) return customSourceConflict();
+                publishCustomDocument(catalog.withoutDefinition(id), deletion.orElseThrow());
+                recordCustomStepHistory(step, false);
                 final var payload = new LinkedHashMap<>(projectPayloadLocked(false).values());
                 payload.put("status", RailixValue.string("deleted"));
                 payload.put("catalog", catalog());
@@ -3724,14 +3722,14 @@ public final class CreatorServer implements AutoCloseable {
         final String next;
         // Undo creation and Redo deletion both remove the definition.
         if (entry.created() == undo) {
-            final var saved = CustomSteps.saved(document).stream().filter(step -> step.id().equals(entry.step().id())).findFirst();
-            if (saved.isEmpty() || !saved.orElseThrow().equals(entry.step()))
+            final var deletion = CustomSteps.deletion(document, entry.step());
+            if (deletion.isEmpty())
                 return customStepConflict("The custom Step changed. Restart before changing its history.");
+            next = deletion.orElseThrow();
             synchronized (applicationLock) {
                 if (customStepUsed(entry.step().id())) return customStepInUse();
                 candidate = catalog.withoutDefinition(entry.step().id());
             }
-            next = CustomSteps.deletion(document, saved.orElseThrow());
         } else {
             final var result = CustomSteps.prepareInsertion(catalog, projectFile, document, entry.step());
             if (result instanceof CustomSteps.Rejected rejected) return customStepCompilationRejected(rejected);

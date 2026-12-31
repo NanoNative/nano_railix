@@ -9,8 +9,6 @@ import dev.nanonative.railix.core.step.StepInput;
 import dev.nanonative.railix.core.value.RailixJson;
 import dev.nanonative.railix.core.value.RailixValue;
 import dev.nanonative.railix.core.value.ValueShape;
-import dev.nanonative.railix.creator.tools.ApplicationBuilder;
-import dev.nanonative.railix.creator.tools.ProjectSources;
 import dev.nanonative.railix.development.DevelopmentRuntime;
 import dev.nanonative.railix.stdlib.StandardLibrary;
 import org.junit.jupiter.api.Test;
@@ -156,7 +154,7 @@ final class ThirdPartyStepBundleE2eTest {
     void artifactProjectSourcesResolveInstalledStepsThroughTheNormalCreator(final boolean include) throws Exception {
         final Workspace workspace = workspace(List.of(bundle("alpha", "external.alpha", "helper-", "-resource", Map.of(), Map.of())));
         final Path project = project(directory, "external.alpha");
-        final var artifact = ApplicationBuilder.buildProduction(project, ProjectSources.build(project, workspace.railixHome(), include));
+        final var artifact = ApplicationBuilder.buildProduction(project, ProjectSources.compileSnapshot(project, workspace.railixHome(), include));
         final var observed=ProjectFiles.snapshot(artifact.jar(),include?directory.resolve("missing/railix.project.json"):project,
                 workspace.railixHome(),ProjectFiles.fromApplication(artifact.jar(),project,workspace.railixHome()).revision());
         assertThat(observed.catalog().find("external.alpha")).isPresent();
@@ -177,7 +175,7 @@ final class ThirdPartyStepBundleE2eTest {
     void restoringProjectSourcesWithMissingInstalledArtifactsDoesNotPublishAWorkspace() throws Exception {
         final Workspace workspace = workspace(List.of(bundle("alpha", "external.alpha", "helper-", "-resource", Map.of(), Map.of())));
         final Path project = project(directory, "external.alpha");
-        final var artifact = ApplicationBuilder.buildProduction(project, ProjectSources.build(project, workspace.railixHome(), true));
+        final var artifact = ApplicationBuilder.buildProduction(project, ProjectSources.compileSnapshot(project, workspace.railixHome(), true));
         Files.move(workspace.store(), workspace.store().resolveSibling("unavailable-artifacts"));
         final Path target = directory.resolve("restored/railix.project.json");
         assertThatThrownBy(() -> ProjectFiles.fromApplication(artifact.jar(), target, workspace.railixHome()))
@@ -189,7 +187,7 @@ final class ThirdPartyStepBundleE2eTest {
     void projectPackagingUsesTheDependencyLockCapturedWithCompilation() throws Exception {
         final Workspace original = workspace(List.of(bundle("alpha", "external.alpha", "original-", "-resource", Map.of(), Map.of())));
         final Path project = project(directory, "external.alpha");
-        final var source = ProjectSources.build(project, original.railixHome(), true);
+        final var source = ProjectSources.compileSnapshot(project, original.railixHome(), true);
         final String capturedLock = Files.readString(original.lock());
         workspace(List.of(bundle("replacement", "external.alpha", "replacement-", "-resource", Map.of(), Map.of())));
         final var artifact = ApplicationBuilder.buildProduction(project, source);

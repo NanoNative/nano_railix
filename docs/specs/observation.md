@@ -193,8 +193,9 @@ Implementation added on 2026-11-03, with verification tracked in the roadmap:
   reader/compiler/catalog and only then published. Its parent must already exist. Extraction
   never replaces existing project files or directories. Unknown, duplicate or traversing source
   entries, malformed UTF-8, incomplete documents and missing locked bundles fail explicitly.
-- Both variants use `ProjectFiles.read`, the same installed Step catalog and `CreatorServer`
-  startup. The resulting execution is local and owned by Creator. This command neither attaches
+- For both local and restored projects, `CreatorServer.start` loads the Step catalog with
+  `ProjectSources.catalog` and reads the project and its Examples with `ProjectSources.read`.
+  The resulting execution is local and owned by Creator. This command neither attaches
   to nor acquires control over an existing application process. Source inclusion does not package
   dependency-store copies, enable Example execution in the standalone JAR or move assertions there.
 - A build captures the original documents once and compiles and packages that same input. The

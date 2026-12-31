@@ -3,7 +3,6 @@ package dev.nanonative.railix.creator;
 import dev.nanonative.railix.core.project.CompileResult;
 import dev.nanonative.railix.core.project.ProjectCompiler;
 import dev.nanonative.railix.core.step.StepCatalog;
-import dev.nanonative.railix.creator.tools.ApplicationBuilder;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;

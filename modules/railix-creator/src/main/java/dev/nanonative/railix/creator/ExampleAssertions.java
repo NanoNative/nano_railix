@@ -1,4 +1,4 @@
-package dev.nanonative.railix.creator.tools;
+package dev.nanonative.railix.creator;
 
 import dev.nanonative.railix.core.project.Diagnostic;
 import dev.nanonative.railix.core.value.RailixData;
@@ -13,9 +13,9 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
-/** Validates saved Example assertions and checks immutable recorded values without invoking a Step. */
-public final class ExampleAssertions {
-    public enum Assertion {
+/** Creator-only checks over immutable recorded JSON values. Never invokes a Step. */
+final class ExampleAssertions {
+    enum Assertion {
         EQUAL("isEqualTo", "is equal to", true),
         ABSENT("doesNotExist", "does not exist", false);
 
@@ -32,16 +32,14 @@ public final class ExampleAssertions {
 
     private ExampleAssertions() { }
 
-    /** Lists the assertion operators supported by the project format. */
-    public static RailixValue.ObjectValue catalog() {
+    static RailixValue.ObjectValue catalog() {
         return RailixValue.object(Map.of("assertions", RailixValue.array(
                 java.util.Arrays.stream(Assertion.values()).<RailixValue>map(assertion -> RailixValue.object(Map.of(
                         "id", RailixValue.string(assertion.id), "label", RailixValue.string(assertion.label),
                         "expected", RailixValue.bool(assertion.expected)))).toList())));
     }
 
-    /** Reads saved checks, returning diagnostics for missing or invalid values. */
-    public static Read parse(final RailixValue value) {
+    static Read parse(final RailixValue value) {
         if (!(value instanceof RailixValue.ArrayValue array) || array.values().isEmpty())
             return Read.rejected("ASSERTIONS_REQUIRED", "Choose at least one expectation.", "checks");
         final List<Check> checks = new ArrayList<>();
@@ -74,8 +72,7 @@ public final class ExampleAssertions {
         return new Read(checks, List.of());
     }
 
-    /** Evaluates the parsed checks against the recorded context until cancellation or the monotonic deadline. */
-    public static RailixValue.ObjectValue evaluate(final List<Check> checks, final RailixValue.ObjectValue context,
+    static RailixValue.ObjectValue evaluate(final List<Check> checks, final RailixValue.ObjectValue context,
                                            final long deadline) {
         final RailixValue.ObjectValue root = RailixValue.object(Map.of("context", context));
         final List<RailixValue> results = new ArrayList<>(checks.size());
@@ -132,13 +129,12 @@ public final class ExampleAssertions {
                 "checks", RailixValue.array(results)));
     }
 
-    public record Check(List<RailixValue> path, Assertion assertion, RailixValue expected) {
-        public Check { path = List.copyOf(path); }
+    record Check(List<RailixValue> path, Assertion assertion, RailixValue expected) {
+        Check { path = List.copyOf(path); }
     }
 
-    /** The parsed checks or diagnostics for rejected input. */
-    public record Read(List<Check> checks, List<Diagnostic> diagnostics) {
-        public Read { checks = List.copyOf(checks); diagnostics = List.copyOf(diagnostics); }
+    record Read(List<Check> checks, List<Diagnostic> diagnostics) {
+        Read { checks = List.copyOf(checks); diagnostics = List.copyOf(diagnostics); }
 
         static Read rejected(final String code, final String message, final String path) {
             return new Read(List.of(), List.of(Diagnostic.atPath(code, message, path)));

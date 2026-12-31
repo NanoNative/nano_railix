@@ -6,7 +6,6 @@ import dev.nanonative.railix.core.project.ProjectCompiler;
 import dev.nanonative.railix.core.step.StepCatalog;
 import dev.nanonative.railix.core.value.RailixJson;
 import dev.nanonative.railix.core.value.RailixValue;
-import dev.nanonative.railix.creator.tools.ProjectSources;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -168,7 +167,7 @@ final class ProjectFiles {
     /** Captures original project documents for an observed build, never persisting a derived topology. */
     static Snapshot snapshot(final Path artifact, final Path local, final Path home, final String revision) throws IOException {
         if (Files.isRegularFile(local)) {
-            final var result = ProjectSources.build(local, home, true);
+            final var result = ProjectSources.compileSnapshot(local, home, true);
             if (result instanceof ProjectSources.Build.Compiled compiled && ProjectSources.identity(compiled.result()).equals(revision))
                 return snapshot(compiled);
         }
@@ -187,7 +186,7 @@ final class ProjectFiles {
             } catch (final IOException unreadable) {
                 throw archiveFailure(unreadable);
             }
-            final var result = ProjectSources.build(temporary.resolve("railix.project.json"), home, true);
+            final var result = ProjectSources.compileSnapshot(temporary.resolve("railix.project.json"), home, true);
             if (!(result instanceof ProjectSources.Build.Compiled compiled)) {
                 final Diagnostic diagnostic = ((ProjectSources.Build.Rejected) result).result().diagnostics().getFirst();
                 throw new IOException(diagnostic.code() + " " + diagnostic.path() + " " + diagnostic.message());

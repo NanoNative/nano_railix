@@ -9,8 +9,6 @@ import dev.nanonative.railix.core.step.StepDefinition;
 import dev.nanonative.railix.core.value.RailixJson;
 import dev.nanonative.railix.core.value.RailixValue;
 import dev.nanonative.railix.core.value.ValueShape;
-import dev.nanonative.railix.creator.tools.ApplicationBuilder;
-import dev.nanonative.railix.creator.tools.ProjectSources;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -329,7 +327,7 @@ final class RailixCreatorDataFlowBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     Path buildSavedProject(final Path project) throws java.io.IOException {
-        final var build = ProjectSources.build(project, directory.resolve("railix-home"), false);
+        final var build = ProjectSources.compileSnapshot(project, directory.resolve("railix-home"), false);
         return ApplicationBuilder.buildProduction(project, build).jar();
     }
 

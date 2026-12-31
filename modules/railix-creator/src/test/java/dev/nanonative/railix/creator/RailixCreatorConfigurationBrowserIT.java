@@ -8,8 +8,6 @@ import dev.nanonative.railix.core.step.StepDefinition;
 import dev.nanonative.railix.core.value.RailixJson;
 import dev.nanonative.railix.core.value.RailixValue;
 import dev.nanonative.railix.core.value.ValueShape;
-import dev.nanonative.railix.creator.tools.ApplicationBuilder;
-import dev.nanonative.railix.creator.tools.ProjectSources;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
@@ -82,7 +80,7 @@ final class RailixCreatorConfigurationBrowserIT extends RailixCreatorBrowserSupp
                 home = userHome.resolve(".railix");
         Files.writeString(project, source);
         Files.deleteIfExists(directory.resolve("railix.examples.json"));
-        final var bundle = ProjectSources.build(project, home, true);
+        final var bundle = ProjectSources.compileSnapshot(project, home, true);
         final Path artifact = Files.copy(ApplicationBuilder.buildProduction(project, bundle).jar(), directory.resolve("running.jar"));
         final Process app = LiveApplicationE2eTest.start(artifact, userHome, directory.resolve("live.log"));
         try {

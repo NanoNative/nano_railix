@@ -1,4 +1,4 @@
-package dev.nanonative.railix.creator.tools;
+package dev.nanonative.railix.creator;
 
 import dev.nanonative.railix.core.project.Diagnostic;
 import dev.nanonative.railix.core.step.JavaStepCompiler;
@@ -18,35 +18,38 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 /** Project-owned source and bundle preparation for ordinary Java Steps. */
-public final class CustomSteps {
-    public static final String FILE = "railix.custom-steps.json";
+final class CustomSteps {
+    static final String FILE = "railix.custom-steps.json";
 
     private CustomSteps() { }
 
-    public sealed interface Preparation permits Prepared, Rejected { }
-    public record Prepared(StepCatalog catalog, String document, StepDefinition definition, Saved saved) implements Preparation { }
-    public record Rejected(List<Diagnostic> diagnostics) implements Preparation {
-        public Rejected { diagnostics = List.copyOf(diagnostics); }
+    sealed interface Preparation permits Prepared, Rejected { }
+    record Prepared(StepCatalog catalog, String document, StepDefinition definition, Saved saved) implements Preparation { }
+    record Rejected(List<Diagnostic> diagnostics) implements Preparation {
+        Rejected { diagnostics = List.copyOf(diagnostics); }
     }
 
-    public record Saved(String id, String name, String source, int position) { }
+    record Saved(String id, String name, String source, int position) { }
 
     /** Returns the saved Steps in document order or reports an unreadable document. */
-    public static List<Saved> saved(final String document) throws IOException {
+    static List<Saved> saved(final String document) throws IOException {
         final List<Saved> result = new ArrayList<>();
-        for (final RailixValue value : records(document)) {
-            final var record = record(value);
-            final String name = text(record, "name");
-            result.add(new Saved(identifier(name), name, text(record, "source"), result.size()));
-        }
+        for (final RailixValue value : records(document)) result.add(saved(value, result.size()));
         return List.copyOf(result);
     }
 
+    private static Saved saved(final RailixValue value, final int position) throws IOException {
+        final var record = record(value);
+        final String name = text(record, "name");
+        return new Saved(identifier(name), name, text(record, "source"), position);
+    }
+
     /** Returns a fingerprint of all saved Steps or reports an unreadable document. */
-    public static String fingerprint(final String document) throws IOException {
+    static String fingerprint(final String document) throws IOException {
         final var hash = Sha256.newDigest();
         for (final var value : records(document)) {
             final var entry = record(value);
@@ -72,11 +75,15 @@ public final class CustomSteps {
         }
     }
 
-    /** Returns the document without the selected Step or reports a malformed source. */
-    public static String deletion(final String document, final Saved step) throws IOException {
-        final List<RailixValue> next = new ArrayList<>(records(document));
-        next.remove(step.position());
-        return document(next);
+    /** Returns the edited document, or empty if the selection no longer matches its saved position. */
+    static Optional<String> deletion(final String document, final Saved step) throws IOException {
+        final var steps = records(document);
+        final int position = step.position();
+        if (position < 0 || position >= steps.size() || !step.equals(saved(steps.get(position), position)))
+            return Optional.empty();
+        final List<RailixValue> next = new ArrayList<>(steps);
+        next.remove(position);
+        return Optional.of(document(next));
     }
 
     private static String document(final List<RailixValue> steps) {
@@ -85,7 +92,7 @@ public final class CustomSteps {
     }
 
     /** Reads the custom Step document, returning an empty one when absent. Other I/O failures propagate. */
-    public static String read(final Path project) throws IOException {
+    static String read(final Path project) throws IOException {
         final Path file = project.resolveSibling(FILE);
         if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS))
             return "{\"format\":1,\"steps\":[]}";
@@ -108,16 +115,16 @@ public final class CustomSteps {
     }
 
     /** Compiles a new Step and returns the proposed change or diagnostics. I/O failures propagate. */
-    public static Preparation prepare(final StepCatalog base, final Path project, final String previous,
-                                      final String name, final String methodSource) throws IOException {
+    static Preparation prepare(final StepCatalog base, final Path project, final String previous,
+                               final String name, final String methodSource) throws IOException {
         final List<RailixValue> steps = records(previous);
         return prepareInsertion(base, project, steps,
                 new Saved(identifier(name), name, methodSource, steps.size()));
     }
 
     /** Recompiles a saved Step at its previous position and returns a change or diagnostics. I/O failures propagate. */
-    public static Preparation prepareInsertion(final StepCatalog base, final Path project, final String previous,
-                                               final Saved step) throws IOException {
+    static Preparation prepareInsertion(final StepCatalog base, final Path project, final String previous,
+                                        final Saved step) throws IOException {
         return prepareInsertion(base, project, records(previous), step);
     }
 

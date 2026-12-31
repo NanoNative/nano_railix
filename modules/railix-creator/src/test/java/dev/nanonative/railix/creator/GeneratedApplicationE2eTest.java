@@ -7,8 +7,8 @@ import dev.nanonative.railix.core.step.StepDefinition;
 import dev.nanonative.railix.core.value.RailixJson;
 import dev.nanonative.railix.core.value.RailixValue;
 import dev.nanonative.railix.core.value.ValueShape;
-import dev.nanonative.railix.creator.tools.ApplicationBuilder;
-import dev.nanonative.railix.creator.tools.ProjectSources;
+import dev.nanonative.railix.creator.ApplicationBuilder.DeletionResult;
+import dev.nanonative.railix.creator.ApplicationBuilder.PruneResult;
 import dev.nanonative.railix.development.ArtifactLease;
 import dev.nanonative.railix.stdlib.StandardStepHandlers;
 import org.junit.jupiter.api.Test;
@@ -30,8 +30,10 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -898,7 +900,7 @@ final class GeneratedApplicationE2eTest {
     @Test
     void authHttpExampleRoutesPathsAndMethods() throws Exception {
         final Path project = CreatorProjects.copyExample("auth-http-app", directory.resolve("auth-example"));
-        final var build = ProjectSources.build(project, directory.resolve("railix-home"), false);
+        final var build = ProjectSources.compileSnapshot(project, directory.resolve("railix-home"), false);
         assertThat(build.result()).isInstanceOf(CompileResult.Compiled.class);
         final Path jar = ApplicationBuilder.buildProduction(project, build).jar();
         record RequestCase(String method, String path, String body, int status, String expected) {}
@@ -1374,6 +1376,110 @@ final class GeneratedApplicationE2eTest {
                     .isDirectory();
             assertThat(previous).doesNotExist();
         }
+    }
+
+    @Test
+    void cleanupRemovesTheDirectoryRecreatedByReservationAfterArtifactLoss() throws Exception {
+        final String source = CreatorProjects.lowercaseCli();
+        final var artifact = developmentBuild(project(directory, source), source).artifact();
+        final Path saved = Files.move(artifact.directory(), directory.resolve("saved-build"));
+        final Path notes = Files.writeString(saved.resolve("notes.txt"), "keep");
+
+        assertThat(ApplicationBuilder.delete(artifact)).isEqualTo(DeletionResult.ABSENT);
+        try (var lease = ApplicationBuilder.reserve(artifact)) {
+            assertThat(lease.jar()).doesNotExist();
+            assertThat(ApplicationBuilder.delete(artifact)).isEqualTo(DeletionResult.RETAINED_ACTIVE);
+        }
+        assertThat(ApplicationBuilder.delete(artifact)).isEqualTo(DeletionResult.DELETED);
+        assertThat(artifact.directory()).doesNotExist();
+        assertThat(notes).hasContent("keep");
+        assertThat(saved.resolve("application.jar")).isRegularFile();
+    }
+
+    @Test
+    void artifactCleanupRequiresTheWorkspaceLockEvenWhenTheBuildIsMissing() throws Exception {
+        final var artifact = productionArtifact();
+        final Path build = artifact.directory().getParent();
+        Files.move(build, directory.resolve("saved-builds"));
+        assertThat(ApplicationBuilder.delete(artifact)).isEqualTo(DeletionResult.ABSENT);
+
+        Files.move(build.getParent(), directory.resolve("saved-workspace"));
+        assertThatThrownBy(() -> ApplicationBuilder.delete(artifact)).isInstanceOf(NoSuchFileException.class);
+    }
+
+    @Test
+    void artifactCleanupRetriesAfterTheJarHasAlreadyBeenRemoved() throws Exception {
+        final var artifact = productionArtifact();
+        final Path root = artifact.directory().getParent();
+        final var permissions = Files.getPosixFilePermissions(root);
+        try {
+            // Only the final removal of the build directory needs write access to its parent.
+            Files.setPosixFilePermissions(root, PosixFilePermissions.fromString("r-x------"));
+            assertThatThrownBy(() -> ApplicationBuilder.delete(artifact)).isInstanceOf(IOException.class);
+            assertThat(artifact.jar()).doesNotExist();
+            assertThat(artifact.directory()).isDirectory();
+        } finally {
+            Files.setPosixFilePermissions(root, permissions);
+        }
+
+        assertThat(ApplicationBuilder.delete(artifact)).isEqualTo(DeletionResult.DELETED);
+        assertThat(artifact.directory()).doesNotExist();
+    }
+
+    @Test
+    void artifactCleanupPropagatesInspectionFailures() throws Exception {
+        final var artifact = productionArtifact();
+        final var permissions = Files.getPosixFilePermissions(artifact.directory());
+        try {
+            Files.setPosixFilePermissions(artifact.directory(), Set.of());
+            assertThatThrownBy(() -> ApplicationBuilder.delete(artifact)).isInstanceOf(IOException.class);
+        } finally {
+            Files.setPosixFilePermissions(artifact.directory(), permissions);
+        }
+        assertThat(artifact.jar()).isRegularFile();
+        assertThat(ApplicationBuilder.delete(artifact)).isEqualTo(DeletionResult.DELETED);
+    }
+
+    @Test
+    void deletingAnArtifactReportsActiveRemovedAndAbsentBuilds() throws Exception {
+        final String source = CreatorProjects.lowercaseCli();
+        final Path project = project(directory, source);
+        final var artifact = developmentBuild(project, source).artifact();
+        try (var lease = ApplicationBuilder.reserve(artifact)) {
+            assertThat(ApplicationBuilder.delete(artifact)).isEqualTo(DeletionResult.RETAINED_ACTIVE);
+            assertThat(lease.jar()).isRegularFile();
+        }
+
+        Files.writeString(artifact.jar(), "changed");
+        assertThat(ApplicationBuilder.delete(artifact)).isEqualTo(DeletionResult.DELETED);
+        assertThat(artifact.directory()).doesNotExist();
+        assertThat(ApplicationBuilder.delete(artifact)).isEqualTo(DeletionResult.ABSENT);
+        assertThat(ApplicationBuilder.delete(null)).isEqualTo(DeletionResult.ABSENT);
+        assertThat(project).hasContent(source);
+    }
+
+    @Test
+    void pruningCountsOnlyOtherDevelopmentBuildsAndRespectsTheirLeases() throws Exception {
+        final String source = CreatorProjects.lowercaseCli();
+        final Path project = project(directory, source);
+        final var production = productionArtifact(project, source);
+        final var retained = developmentBuild(project, source).artifact();
+        final var active = developmentBuild(project, source.replace("text.lowercase", "text.uppercase")).artifact();
+        final var stale = developmentBuild(project, source.replace("text.lowercase", "text.trim")).artifact();
+        Files.delete(stale.jar());
+        final Path notes = Files.writeString(retained.directory().resolveSibling("notes.txt"), "keep");
+
+        try (var lease = ApplicationBuilder.reserve(active)) {
+            assertThat(ApplicationBuilder.prune(retained)).isEqualTo(new PruneResult(1, 1));
+            assertThat(lease.jar()).isRegularFile();
+            assertThat(stale.directory()).doesNotExist();
+        }
+        assertThat(ApplicationBuilder.prune(retained)).isEqualTo(new PruneResult(1, 0));
+        assertThat(active.directory()).doesNotExist();
+        assertThat(ApplicationBuilder.prune(retained)).isEqualTo(new PruneResult(0, 0));
+        assertThat(production.jar()).isRegularFile();
+        assertThat(retained.jar()).isRegularFile();
+        assertThat(notes).hasContent("keep");
     }
 
     @Test

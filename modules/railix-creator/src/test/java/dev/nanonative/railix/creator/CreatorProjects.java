@@ -1,6 +1,5 @@
 package dev.nanonative.railix.creator;
 
-import dev.nanonative.railix.creator.tools.ProjectSources;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;

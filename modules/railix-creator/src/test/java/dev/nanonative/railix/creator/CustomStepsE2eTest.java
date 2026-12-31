@@ -3,9 +3,6 @@ package dev.nanonative.railix.creator;
 import dev.nanonative.railix.core.value.RailixJson;
 import dev.nanonative.railix.core.value.RailixValue;
 import dev.nanonative.railix.core.runtime.ObservationServer;
-import dev.nanonative.railix.creator.tools.ApplicationBuilder;
-import dev.nanonative.railix.creator.tools.CustomSteps;
-import dev.nanonative.railix.creator.tools.ProjectSources;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -44,6 +41,21 @@ final class CustomStepsE2eTest extends CreatorServerE2eSupport {
                 return text.strip().toLowerCase(java.util.Locale.ROOT);
             }
             """;
+
+    @Test
+    void deletionRejectsStaleSelections() throws Exception {
+        final String strip = "{\"name\":\"Strip\",\"source\":\"strip()\"}";
+        final String lower = "{\"name\":\"Lowercase\",\"source\":\"lower()\"}";
+        final String template = "{\"format\":1,\"steps\":[%s]}";
+        final String original = template.formatted(strip + "," + lower);
+        final var selection = CustomSteps.saved(original);
+
+        assertThat(CustomSteps.deletion(template.formatted(lower + "," + strip), selection.getFirst())).isEmpty();
+        assertThat(CustomSteps.deletion(template.formatted(strip), selection.getLast())).isEmpty();
+        assertThat(CustomSteps.deletion(original.replace("strip()", "trim()"), selection.getFirst())).isEmpty();
+        final String edited = CustomSteps.deletion(original, selection.getLast()).orElseThrow();
+        assertThat(CustomSteps.saved(edited)).containsExactly(selection.getFirst());
+    }
 
     @Test
     void requestValidationPreservesItsResponsesAndDoesNotPublishDrafts() throws Exception {
@@ -151,7 +163,7 @@ final class CustomStepsE2eTest extends CreatorServerE2eSupport {
         final String saved = "{\"format\":1,\"steps\":[" + method("Normalize", source) + "]}";
         // Editing a closed workspace is supported; every source build must reapply Creator's policy.
         Files.writeString(custom, saved);
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> ProjectSources.build(project, directory.resolve("railix-home"), true))
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> ProjectSources.compileSnapshot(project, directory.resolve("railix-home"), true))
                 .isInstanceOf(java.io.IOException.class).hasMessageContaining("Dynamic API");
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> start(project))
                 .isInstanceOf(java.io.IOException.class).hasMessageContaining("Dynamic API");
@@ -289,12 +301,12 @@ final class CustomStepsE2eTest extends CreatorServerE2eSupport {
             assertThat(((RailixValue.ObjectValue) result.values().get("context")).values().get("result"))
                     .isEqualTo(RailixValue.string(expected));
         }
-        final var source = ProjectSources.build(project, directory.resolve("railix-home"), true);
+        final var source = ProjectSources.compileSnapshot(project, directory.resolve("railix-home"), true);
         final var first = ApplicationBuilder.buildProduction(project, source, false);
         final var sha256 = MessageDigest.getInstance("SHA-256");
         final byte[] original = sha256.digest(Files.readAllBytes(first.jar()));
         final var repeated = ApplicationBuilder.buildProduction(project,
-                ProjectSources.build(project, directory.resolve("railix-home"), true), false);
+                ProjectSources.compileSnapshot(project, directory.resolve("railix-home"), true), false);
         assertThat(repeated.jar()).isEqualTo(first.jar());
         assertThat(sha256.digest(Files.readAllBytes(repeated.jar()))).as("Executable JAR bytes are repeatable").isEqualTo(original);
         try (var jar = new JarFile(first.jar().toFile())) {
@@ -309,7 +321,7 @@ final class CustomStepsE2eTest extends CreatorServerE2eSupport {
         assertThat(recovered.project()).isEqualTo(restored);
         assertThat(Files.readString(restored.resolveSibling(CustomSteps.FILE))).isEqualTo(Files.readString(project.resolveSibling(CustomSteps.FILE)));
         run(ApplicationBuilder.buildProduction(restored,
-                ProjectSources.build(restored, directory.resolve("fresh-home"), false), false).jar(), expected, "  Hello RAILIX  ", ":ready");
+                ProjectSources.compileSnapshot(restored, directory.resolve("fresh-home"), false), false).jar(), expected, "  Hello RAILIX  ", ":ready");
     }
 
     @Test
@@ -328,7 +340,7 @@ final class CustomStepsE2eTest extends CreatorServerE2eSupport {
             assertThat(placed.statusCode()).as(placed.body()).isEqualTo(200);
         }
         final Path artifact = Files.copy(ApplicationBuilder.buildProduction(project,
-                ProjectSources.build(project, home, true)).jar(), directory.resolve("running.jar"));
+                ProjectSources.compileSnapshot(project, home, true)).jar(), directory.resolve("running.jar"));
         final Process application = LiveApplicationE2eTest.start(artifact, home.getParent(), directory.resolve("application.log"));
         try {
             LiveApplicationE2eTest.await(() -> assertThat(ObservationServer.connections(home)).hasSize(1));
@@ -382,7 +394,7 @@ final class CustomStepsE2eTest extends CreatorServerE2eSupport {
             assertThat(awaitExampleView(creator.baseUri(), "normalize-case").body()).contains("hello railix");
         }
         run(ApplicationBuilder.buildProduction(project,
-                ProjectSources.build(project, directory.resolve("railix-home"), false), false).jar(), "hello railix", "  Hello RAILIX  ");
+                ProjectSources.compileSnapshot(project, directory.resolve("railix-home"), false), false).jar(), "hello railix", "  Hello RAILIX  ");
     }
 
     @Test

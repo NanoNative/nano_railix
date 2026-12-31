@@ -541,6 +541,14 @@ final class RailixPackageIT {
     }
 
     @Test
+    void packagedExecutablePreservesTheEmptyProjectDiagnostic() throws Exception {
+        Files.createFile(directory.resolve("railix.project.json"));
+        final var expected = new ProcessResult(2, "PROJECT_SOURCE_REQUIRED  Project source must be supplied.");
+        assertThat(runExecutable(Map.of(), "run")).isEqualTo(expected);
+        assertThat(runExecutable(Map.of(), "build")).isEqualTo(expected);
+    }
+
+    @Test
     void packagedExecutableReportsACompileRejectedProject() throws Exception {
         Files.writeString(
                 directory.resolve("railix.project.json"),

@@ -1,6 +1,5 @@
 package dev.nanonative.railix.creator;
 
-import dev.nanonative.railix.creator.tools.ProjectSources;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -17,6 +16,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.jar.JarFile;
@@ -24,10 +24,109 @@ import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @Timeout(120)
 final class ProjectSourceArtifactsE2eTest {
     @TempDir Path directory;
+
+    @Test
+    void compiledSnapshotKeepsOriginalDocumentsInDeterministicOrder() throws Exception {
+        final Path project = Files.writeString(directory.resolve("railix.project.json"), CreatorProjects.nestedLowercase());
+        Files.writeString(directory.resolve("railix.creator.json"), CreatorDocument.EMPTY);
+        final Path home = directory.resolve("home");
+        final var source = (ProjectSources.Build.Compiled) ProjectSources.compileSnapshot(project, home, true);
+        final var documents = new LinkedHashMap<String, String>();
+        source.documents().keySet().stream().sorted(java.util.Comparator.reverseOrder())
+                .forEach(key -> documents.put(key, source.documents().get(key)));
+        final var snapshot = new ProjectSources.Build.Compiled(source.result(), documents, source.catalog());
+        documents.put(ProjectSources.ARCHIVE_ROOT + "railix.project.json",
+                CreatorProjects.nestedLowercase().replace("text.lowercase", "text.uppercase"));
+        assertThat(snapshot.documents()).containsExactlyEntriesOf(source.documents());
+        assertThatThrownBy(() -> snapshot.documents().clear()).isInstanceOf(UnsupportedOperationException.class);
+
+        final var artifact = ApplicationBuilder.buildProduction(project, snapshot);
+        assertThat(ApplicationBuilder.buildProduction(project, source).jar()).isEqualTo(artifact.jar());
+        final var restored = ProjectFiles.fromApplication(artifact.jar(), directory.resolve("restored/railix.project.json"), home);
+        assertThat(restored.project()).hasSameTextualContentAs(project);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"nodes\":[42]}", "{\"nodes\":[{\"id\":\"trigger\",\"examples\":[false]}]}"})
+    void splitRejectsNonObjectNodesAndExamples(final String source) {
+        assertThatThrownBy(() -> ProjectSources.split(source, ProjectSources.EMPTY_EXAMPLES))
+                .isInstanceOf(java.io.IOException.class)
+                .hasMessage("Cannot save invalid project or Example documents.");
+    }
+
+    @Test
+    void buildNormalizesThePathBeforeCheckingForTheProject() throws Exception {
+        final Path project = Files.writeString(directory.resolve("railix.project.json"), CreatorProjects.nestedLowercase());
+        final Result build = run(List.of("build", project.resolve(".").toString()));
+        assertThat(build.status()).as(build.output()).isZero();
+
+        final Result missing = run(List.of("build", directory.resolve("./missing.json").toString()));
+        assertThat(missing.status()).isEqualTo(2);
+        assertThat(missing.output().strip()).isEqualTo(
+                "PROJECT_SOURCE_REQUIRED: Select an existing project file: " + directory.resolve("missing.json"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void buildCanDisableObservationWithOrWithoutProjectDocuments(final boolean include) throws Exception {
+        final Path project = Files.writeString(directory.resolve("selected project.json"), CreatorProjects.nestedLowercase());
+        final var arguments = new ArrayList<>(List.of("build", project.toString(), "--no-observation"));
+        if (include) arguments.add("--include-project");
+        final Result build = run(arguments);
+        assertThat(build.status()).as(build.output()).isZero();
+        try (JarFile jar = new JarFile(build.output().strip())) {
+            assertThat(jar.getManifest().getMainAttributes().getValue("Railix-Observation")).isEqualTo("false");
+            assertThat(jar.getJarEntry("META-INF/railix/project/railix.project.json") != null).isEqualTo(include);
+        }
+    }
+
+    @Test
+    void linkedProjectKeepsCompanionFilesAndBuildsBesideTheLink() throws Exception {
+        final Path source = Files.writeString(directory.resolve("source.json"), CreatorProjects.nestedLowercase());
+        final Path workspace = Files.createSymbolicLink(directory.resolve("workspace"),
+                Files.createDirectory(directory.resolve("actual")));
+        final Path project = Files.createSymbolicLink(workspace.resolve("railix.project.json"), source);
+        Files.writeString(workspace.resolve("railix.creator.json"), CreatorDocument.EMPTY);
+
+        final Result build = run(List.of("build", project.toString(), "--include-project"));
+        assertThat(build.status()).as(build.output()).isZero();
+        final Path artifact = Path.of(build.output().strip());
+        assertThat(artifact).startsWithRaw(workspace.resolve(".railix/build"));
+        try (JarFile jar = new JarFile(artifact.toFile())) {
+            assertThat(jar.getJarEntry("META-INF/railix/project/railix.creator.json")).isNotNull();
+        }
+        assertThat(directory.resolve(".railix")).doesNotExist();
+    }
+
+    @Test
+    void runDuringShutdownCannotLeaveAnApplicationRunning() throws Exception {
+        Files.writeString(directory.resolve("railix.project.json"), CreatorProjects.nestedLowercase());
+        final Process client = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-Duser.home=" + directory.resolve("home"), "-cp", System.getProperty("java.class.path"),
+                ShutdownClient.class.getName()).directory(directory.toFile()).redirectErrorStream(true).start();
+        try {
+            assertThat(client.waitFor(45, TimeUnit.SECONDS)).isTrue();
+            assertThat(client.exitValue()).isZero();
+            assertThat(client.inputReader().readAllAsString()).contains("children after rejection: 0");
+        } finally { stop(client); }
+    }
+
+    private static class ShutdownClient {
+        public static void main(final String[] args) {
+            Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+                try {
+                    RailixMain.run(new String[]{"run"});
+                } catch (final IllegalStateException shuttingDown) {
+                    System.out.println("children after rejection: " + ProcessHandle.current().children().count());
+                }
+            }));
+        }
+    }
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
@@ -43,6 +142,7 @@ final class ProjectSourceArtifactsE2eTest {
         try (JarFile jar = new JarFile(artifact.toFile())) {
             assertThat(jar.getManifest().getMainAttributes().getValue("Railix-Project-Id"))
                     .matches("sha256-[a-f0-9]{64}");
+            assertThat(jar.getManifest().getMainAttributes().getValue("Railix-Observation")).isEqualTo("true");
             assertThat(jar.getJarEntry("META-INF/railix/project/railix.project.json") != null).isEqualTo(include);
             assertThat(jar.stream().map(e -> e.getName()))
                     .noneMatch(name -> name.endsWith("topology.json") || name.endsWith("ExampleAssertions.class"));

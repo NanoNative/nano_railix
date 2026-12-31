@@ -1,4 +1,4 @@
-package dev.nanonative.railix.creator.tools;
+package dev.nanonative.railix.creator;
 
 import dev.nanonative.railix.core.project.CompileResult;
 import dev.nanonative.railix.core.project.Diagnostic;
@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -21,18 +22,20 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 
+import static dev.nanonative.railix.creator.CreatorChanges.with;
+
 /** Reads and compiles the project documents shared by Creator and the command line. */
-public final class ProjectSources {
-    public static final String EMPTY_EXAMPLES = "{\"format\":1,\"examples\":[]}";
-    public static final int MAX_DOCUMENT_BYTES = 64 * 1024 * 1024;
-    public static final String ARCHIVE_ROOT = "META-INF/railix/project/";
-    public static final List<String> PROJECT_DOCUMENTS = List.of("railix.project.json", "railix.examples.json",
+final class ProjectSources {
+    static final String EMPTY_EXAMPLES = "{\"format\":1,\"examples\":[]}";
+    static final int MAX_DOCUMENT_BYTES = 64 * 1024 * 1024;
+    static final String ARCHIVE_ROOT = "META-INF/railix/project/";
+    static final List<String> PROJECT_DOCUMENTS = List.of("railix.project.json", "railix.examples.json",
             "railix.creator.json", "railix.dependencies.lock.json", CustomSteps.FILE);
 
     private ProjectSources() { }
 
     /** Loads installed and project-owned Steps. Reports an I/O failure for unreadable or invalid dependencies. */
-    public static StepCatalog catalog(final Path project, final Path home) throws IOException {
+    static StepCatalog catalog(final Path project, final Path home) throws IOException {
         final Path lock = project.resolveSibling("railix.dependencies.lock.json");
         final StepCatalog defaults = StepCatalog.embedded(ProjectSources.class.getClassLoader(), home.resolve("artifacts"));
         final StepCatalog base = Files.exists(lock) ? defaults.install(lock, home.resolve("artifacts")) : defaults;
@@ -40,7 +43,7 @@ public final class ProjectSources {
     }
 
     /** Identifies compiled source and locked implementations independently of Examples and presentation. */
-    public static String identity(final CompileResult.Compiled compiled) {
+    static String identity(final CompileResult.Compiled compiled) {
         try {
             final var hash = Sha256.newDigest();
             hash.update(split(compiled.source(), EMPTY_EXAMPLES).project().getBytes(StandardCharsets.UTF_8));
@@ -61,56 +64,71 @@ public final class ProjectSources {
         }
     }
 
-    /** Compiles a consistent snapshot, returning diagnostics for rejected input. I/O failures propagate. */
-    public static Build build(final Path project, final Path home, final boolean includeProject) throws IOException {
-        if (Files.exists(journal(project.toAbsolutePath().normalize())))
-            return new Build.Rejected(new CompileResult.Rejected(List.of(Diagnostic.atPath("PROJECT_EDIT_PENDING",
-                    "Finish or recover the editor action before building.", ""))));
-        final Map<String, String> documents = new TreeMap<>();
+    /** Captures the selected documents and checks them again after compilation. */
+    static Build compileSnapshot(final Path project, final Path home, final boolean includeProject) throws IOException {
+        final Path journal = journal(project.toAbsolutePath().normalize());
+        if (Files.exists(journal))
+            return Build.rejected("PROJECT_EDIT_PENDING", "Finish or recover the editor action before building.");
+
+        final Map<String, Path> files = new LinkedHashMap<>();
+        final Map<String, String> documents = new LinkedHashMap<>();
         for (final String name : PROJECT_DOCUMENTS) {
             if (!includeProject && name.equals("railix.creator.json")) continue;
             final Path file = name.equals("railix.project.json") ? project : project.resolveSibling(name);
-            if (Files.exists(file)) documents.put(ARCHIVE_ROOT + name, readText(file));
+            final String entry = ARCHIVE_ROOT + name;
+            files.put(entry, file);
+            if (Files.exists(file)) documents.put(entry, readText(file));
         }
+
         final String graph = documents.get(ARCHIVE_ROOT + "railix.project.json");
-        if (graph == null) return new Build.Rejected(new CompileResult.Rejected(List.of(Diagnostic.atPath("PROJECT_SOURCE_REQUIRED",
-                "Select an existing project file.", ""))));
+        if (graph == null) return Build.rejected("PROJECT_SOURCE_REQUIRED", "Select an existing project file.");
         final String examples = documents.get(ARCHIVE_ROOT + "railix.examples.json");
         final Read snapshot = examples == null ? new Read(identify(graph, true), List.of()) : combine(graph, examples);
-        if (!snapshot.diagnostics().isEmpty()) return new Build.Rejected(new CompileResult.Rejected(snapshot.diagnostics()));
+        if (!snapshot.diagnostics().isEmpty()) return Build.rejected(snapshot.diagnostics());
+
         final String lock = documents.get(ARCHIVE_ROOT + "railix.dependencies.lock.json");
         final StepCatalog defaults = StepCatalog.embedded(ProjectSources.class.getClassLoader(), home.resolve("artifacts"));
         final StepCatalog base = lock == null ? defaults : defaults.installSource(lock, home.resolve("artifacts"));
         final String custom = documents.get(ARCHIVE_ROOT + CustomSteps.FILE);
         final StepCatalog catalog = custom == null ? base : CustomSteps.compileAndInstall(base, project, custom);
         final var result = ProjectCompiler.compileApplication(snapshot.source(), catalog);
-        if (result instanceof CompileResult.Rejected rejected) {
-            return new Build.Rejected(new CompileResult.Rejected(snapshot.locations(rejected.diagnostics())));
+        if (result instanceof CompileResult.Rejected rejected)
+            return Build.rejected(snapshot.locations(rejected.diagnostics()));
+
+        if (Files.exists(journal))
+            return Build.rejected("PROJECT_EDIT_PENDING", "Project files are being edited. Retry after the action completes.");
+        for (final var entry : files.entrySet()) {
+            if (changed(entry.getValue(), documents.get(entry.getKey())))
+                return Build.rejected("PROJECT_SOURCE_CHANGED", "Project files changed during compilation. Build again.");
         }
-        if (Files.exists(journal(project.toAbsolutePath().normalize())))
-            return new Build.Rejected(new CompileResult.Rejected(List.of(Diagnostic.atPath("PROJECT_EDIT_PENDING",
-                    "Project files are being edited. Retry after the action completes.", ""))));
-        for (final String name : PROJECT_DOCUMENTS) {
-            if (!includeProject && name.equals("railix.creator.json")) continue;
-            final Path file = name.equals("railix.project.json") ? project : project.resolveSibling(name);
-            final String captured = documents.get(ARCHIVE_ROOT + name);
-            if (Files.exists(file) != (captured != null) || captured != null && !captured.equals(readText(file)))
-                return new Build.Rejected(new CompileResult.Rejected(List.of(Diagnostic.atPath("PROJECT_SOURCE_CHANGED",
-                        "Project files changed during compilation. Build again.", ""))));
-        }
-        return new Build.Compiled((CompileResult.Compiled) result,
-                includeProject ? java.util.Collections.unmodifiableMap(documents) : Map.of(), catalog);
+        return new Build.Compiled((CompileResult.Compiled) result, includeProject ? documents : Map.of(), catalog);
+    }
+
+    private static boolean changed(final Path file, final String captured) throws IOException {
+        if (captured == null) return Files.exists(file);
+        return !Files.exists(file) || !captured.equals(readText(file));
     }
 
     /** The compiled snapshot or the diagnostics that prevented compilation. */
-    public sealed interface Build {
-        /** Returns the compiled project or its diagnostics. */
+    sealed interface Build {
         CompileResult result();
 
         /** Returns the snapshot for embedding, empty when omitted or rejected. */
         Map<String, String> documents();
 
-        record Compiled(CompileResult.Compiled result, Map<String, String> documents, StepCatalog catalog) implements Build { }
+        static Rejected rejected(final String code, final String message) {
+            return rejected(List.of(Diagnostic.atPath(code, message, "")));
+        }
+
+        static Rejected rejected(final List<Diagnostic> diagnostics) {
+            return new Rejected(new CompileResult.Rejected(diagnostics));
+        }
+
+        record Compiled(CompileResult.Compiled result, Map<String, String> documents, StepCatalog catalog) implements Build {
+            public Compiled {
+                documents = Collections.unmodifiableMap(new TreeMap<>(documents));
+            }
+        }
 
         record Rejected(CompileResult.Rejected result) implements Build {
             @Override public Map<String, String> documents() { return Map.of(); }
@@ -118,14 +136,14 @@ public final class ProjectSources {
     }
 
     /** Reads the project and any separate Examples, returning validation diagnostics or propagating I/O errors. */
-    public static Read read(final Path project) throws IOException {
+    static Read read(final Path project) throws IOException {
         final String source = readText(project);
         final Path file = project.resolveSibling("railix.examples.json");
         return Files.exists(file) ? combine(source, readText(file)) : new Read(identify(source, true), List.of());
     }
 
     /** Combines a graph and Example document, returning diagnostics for conflicts or invalid Examples. */
-    public static Read combine(final String source, final String exampleSource) {
+    static Read combine(final String source, final String exampleSource) {
         final var parsed = RailixJson.parse(source);
         if (!(parsed instanceof RailixJson.Parsed valid) || !(valid.value() instanceof RailixValue.ObjectValue graph)
                 || !(graph.values().get("nodes") instanceof RailixValue.ArrayValue nodes))
@@ -184,7 +202,7 @@ public final class ProjectSources {
     }
 
     /** Assigns identity once. Position is used only while importing an old embedded document. */
-    public static String identify(final String source, final boolean importing) {
+    static String identify(final String source, final boolean importing) {
         final var parsed = RailixJson.parse(source);
         if (!(parsed instanceof RailixJson.Parsed valid) || !(valid.value() instanceof RailixValue.ObjectValue graph)
                 || !(graph.values().get("nodes") instanceof RailixValue.ArrayValue nodes)) return source;
@@ -211,7 +229,7 @@ public final class ProjectSources {
     }
 
     /** Splits a graph while retaining existing expectations. Rejects invalid documents with an I/O error. */
-    public static Documents split(final String source, final String retained) throws IOException {
+    static Documents split(final String source, final String retained) throws IOException {
         final var parsed = RailixJson.parse(source);
         final var previous = RailixJson.parse(retained);
         if (!(parsed instanceof RailixJson.Parsed valid) || !(valid.value() instanceof RailixValue.ObjectValue graph)
@@ -225,11 +243,14 @@ public final class ProjectSources {
             expectations.put(example.values().get("id"), example.values().get("expectations"));
         final List<RailixValue> stripped = new ArrayList<>(), cases = new ArrayList<>();
         for (final RailixValue item : nodes.values()) {
-            final var node = (RailixValue.ObjectValue) item;
+            if (!(item instanceof RailixValue.ObjectValue node))
+                throw new IOException("Cannot save invalid project or Example documents.");
             final Map<String, RailixValue> fields = new LinkedHashMap<>(node.values());
             final var embedded = fields.remove("examples");
             if (embedded instanceof RailixValue.ArrayValue examples) for (final RailixValue entry : examples.values()) {
-                final Map<String, RailixValue> example = new LinkedHashMap<>(((RailixValue.ObjectValue) entry).values());
+                if (!(entry instanceof RailixValue.ObjectValue object))
+                    throw new IOException("Cannot save invalid project or Example documents.");
+                final Map<String, RailixValue> example = new LinkedHashMap<>(object.values());
                 example.put("trigger", node.values().get("id"));
                 final var checks = expectations.get(example.get("id"));
                 if (checks instanceof RailixValue.ArrayValue values && !values.values().isEmpty()) example.put("expectations", checks);
@@ -242,10 +263,10 @@ public final class ProjectSources {
     }
 
     /** Returns the edit journal path for a project with an absolute path. */
-    public static Path journal(final Path project) { return project.getParent().resolve(".railix/run/editor-transaction.json"); }
+    static Path journal(final Path project) { return project.getParent().resolve(".railix/run/editor-transaction.json"); }
 
     /** Reads a bounded UTF-8 document or reports an I/O failure for unreadable, invalid or oversized input. */
-    public static String readText(final Path file) throws IOException {
+    static String readText(final Path file) throws IOException {
         if (Files.size(file) > MAX_DOCUMENT_BYTES)
             throw new IOException("PROJECT_DOCUMENT_TOO_LARGE: " + file.getFileName() + " exceeds 64 MiB.");
         try (var input = Files.newInputStream(file)) {
@@ -258,23 +279,17 @@ public final class ProjectSources {
         }
     }
 
-    private static RailixValue.ObjectValue with(final RailixValue.ObjectValue value, final String key, final RailixValue field) {
-        final Map<String, RailixValue> result = new LinkedHashMap<>(value.values());
-        result.put(key, field);
-        return RailixValue.object(result);
-    }
-
     /** The separate project and Example documents for a combined graph. */
-    public record Documents(String project, String examples) { }
+    record Documents(String project, String examples) { }
 
     /** A combined source or diagnostics, together with the original Example text when present. */
-    public record Read(String source, List<Diagnostic> diagnostics, String examples) {
-        public Read { diagnostics = List.copyOf(diagnostics); }
+    record Read(String source, List<Diagnostic> diagnostics, String examples) {
+        Read { diagnostics = List.copyOf(diagnostics); }
         /** Represents a project without a separate Example document. */
-        public Read(final String source, final List<Diagnostic> diagnostics) { this(source, diagnostics, ""); }
+        Read(final String source, final List<Diagnostic> diagnostics) { this(source, diagnostics, ""); }
 
         /** Maps diagnostics from the combined graph back to the original Example positions. */
-        public List<Diagnostic> locations(final List<Diagnostic> problems) {
+        List<Diagnostic> locations(final List<Diagnostic> problems) {
             if (examples.isEmpty()) return problems;
             final var graph = (RailixValue.ObjectValue) ((RailixJson.Parsed) RailixJson.parse(source)).value();
             final var nodes = (RailixValue.ArrayValue) graph.values().get("nodes");
