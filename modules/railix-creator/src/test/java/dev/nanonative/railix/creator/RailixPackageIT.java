@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.BufferedReader;
@@ -22,9 +23,11 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
@@ -72,6 +75,58 @@ final class RailixPackageIT {
 
         assertThat(runExecutable(noSystemJavaEnvironment(), "run", "Hello", "Railix"))
                 .isEqualTo(new ProcessResult(0, "[\"Hello\",\"Railix\"]"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "custom-steps, PROJECT_SOURCE_CHANGED",
+            "custom-steps, PROJECT_EDIT_PENDING",
+            "build, PROJECT_SOURCE_CHANGED",
+            "build, PROJECT_EDIT_PENDING"
+    })
+    void packagedRunRejectsEditsDuringCompilation(final String stage, final String diagnostic) throws Exception {
+        final Path project = Files.writeString(directory.resolve("railix.project.json"),
+                cliProject(new Assignment("result", "\"stale\"")));
+        Files.writeString(directory.resolve("railix.custom-steps.json"), """
+                {"format":1,"steps":[{"name":"Echo","source":"public static String echo(String text) { return text; }"}]}
+                """);
+        final Path workspace = Files.createDirectory(directory.resolve(".railix"));
+        final Path journal = ProjectSources.journal(project);
+        final var environment = isolatedEnvironment(directory.resolve("home"));
+        final boolean pending = diagnostic.equals("PROJECT_EDIT_PENDING");
+        final ProcessResult rejected;
+        // Hold publication until the edit is visible, even on a fast compiler.
+        try (var channel = FileChannel.open(workspace.resolve("build.lock"),
+                StandardOpenOption.CREATE, StandardOpenOption.WRITE)) {
+            final var lock = channel.lock();
+            final Process run = startExecutable(environment, "run", "old");
+            try {
+                final Path marker = workspace.resolve(stage);
+                final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+                while (!Files.exists(marker) && run.isAlive() && System.nanoTime() < deadline) Thread.sleep(5);
+                assertThat(marker).isDirectory();
+                if (pending) {
+                    Files.createDirectories(journal.getParent());
+                    Files.writeString(journal, "{}");
+                } else {
+                    Files.writeString(project, argumentProject());
+                }
+                lock.release();
+                assertThat(run.waitFor(20, TimeUnit.SECONDS)).isTrue();
+                rejected = awaitExecutable(run);
+            } finally {
+                if (run.isAlive()) run.destroyForcibly().waitFor();
+            }
+        }
+        assertThat(rejected.status()).as(rejected.output()).isEqualTo(2);
+        assertThat(rejected.output()).startsWith(diagnostic).doesNotContain("stale");
+
+        if (pending) {
+            Files.writeString(project, argumentProject());
+            Files.delete(journal);
+        }
+        assertThat(runExecutable(environment, "run", "new value", "--flag"))
+                .isEqualTo(new ProcessResult(0, "[\"new value\",\"--flag\"]"));
     }
 
     @ParameterizedTest
