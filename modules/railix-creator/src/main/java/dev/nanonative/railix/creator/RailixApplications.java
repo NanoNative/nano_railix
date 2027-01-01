@@ -65,7 +65,6 @@ final class RailixApplications {
 
     /**
      * Builds and runs the supplied project in its own directory with the arguments in order.
-     * Rejects edits detected during project compilation or JAR generation before launching the child.
      * The child inherits standard streams and runs with observation enabled and no embedded documents.
      * Waits for completion and returns {@link Finished}, or {@link Rejected} if preparation was rejected.
      * Interrupting the wait stops the child and restores the thread's interrupt flag.
@@ -75,37 +74,20 @@ final class RailixApplications {
     static RunResult run(final Path projectFile, final List<String> arguments) throws IOException {
         final Path project = projectFile.toAbsolutePath().normalize();
         if (!Files.isRegularFile(project)) return missing(project);
-        final Path journal = ProjectSources.journal(project);
-        if (Files.exists(journal))
+        if (Files.exists(ProjectSources.journal(project)))
             return new Rejected(Diagnostic.atPath("PROJECT_EDIT_PENDING",
                     "Reopen Creator to recover the interrupted edit before running.", ""));
-        final var snapshot = ProjectSources.readSnapshot(project);
-        final var documents = snapshot.documents();
-        if (Files.exists(journal)) return editPending();
+        final var documents = ProjectSources.read(project);
+        if (Files.exists(ProjectSources.journal(project)))
+            return new Rejected(Diagnostic.atPath("PROJECT_EDIT_PENDING",
+                    "Project files are being edited. Retry after the edit completes.", ""));
         if (!documents.diagnostics().isEmpty()) return new Rejected(documents.diagnostics().getFirst());
-        final var inputs = snapshot.runInputs();
         final StepCatalog catalog = ProjectSources.catalog(project, home());
         final CompileResult result = ProjectCompiler.compileApplication(documents.source(), catalog);
-        if (Files.exists(journal)) return editPending();
         if (result instanceof CompileResult.Rejected rejected)
             return new Rejected(documents.locations(rejected.diagnostics()).getFirst());
-        if (inputs.changed()) return sourceChanged();
-
         final Path jar = ApplicationBuilder.buildProduction(project, (CompileResult.Compiled) result).jar();
-        final boolean changed = inputs.changed();
-        if (Files.exists(journal)) return editPending();
-        if (changed) return sourceChanged();
         return new Finished(launch(project.getParent(), jar, arguments));
-    }
-
-    private static Rejected editPending() {
-        return new Rejected(Diagnostic.atPath("PROJECT_EDIT_PENDING",
-                "Project files are being edited. Retry after the edit completes.", ""));
-    }
-
-    private static Rejected sourceChanged() {
-        return new Rejected(Diagnostic.atPath("PROJECT_SOURCE_CHANGED",
-                "Project files changed during compilation. Run again.", ""));
     }
 
     private static Path home() {

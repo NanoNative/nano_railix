@@ -12,8 +12,6 @@ import java.io.IOException;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
-import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -85,7 +83,7 @@ final class ProjectSources {
         final String graph = documents.get(ARCHIVE_ROOT + "railix.project.json");
         if (graph == null) return Build.rejected("PROJECT_SOURCE_REQUIRED", "Select an existing project file.");
         final String examples = documents.get(ARCHIVE_ROOT + "railix.examples.json");
-        final Read snapshot = new Snapshot(project, graph, examples).documents();
+        final Read snapshot = examples == null ? new Read(identify(graph, true), List.of()) : combine(graph, examples);
         if (!snapshot.diagnostics().isEmpty()) return Build.rejected(snapshot.diagnostics());
 
         final String lock = documents.get(ARCHIVE_ROOT + "railix.dependencies.lock.json");
@@ -139,57 +137,9 @@ final class ProjectSources {
 
     /** Reads the project and any separate Examples, returning validation diagnostics or propagating I/O errors. */
     static Read read(final Path project) throws IOException {
-        return readSnapshot(project).documents();
-    }
-
-    /** Keeps the original text to detect edits that normalization would hide. */
-    static Snapshot readSnapshot(final Path project) throws IOException {
-        final String graph = readText(project);
-        final Path examples = project.resolveSibling("railix.examples.json");
-        return new Snapshot(project, graph, Files.exists(examples) ? readText(examples) : null);
-    }
-
-    record Snapshot(Path project, String graph, String examples) {
-        Read documents() {
-            return examples == null ? new Read(identify(graph, true), List.of()) : combine(graph, examples);
-        }
-
-        /** Track the Step inputs without changing how the catalog validates them. */
-        RunInputs runInputs() throws IOException {
-            final Map<Path, String> digests = new LinkedHashMap<>();
-            digests.put(project, Sha256.hexDigest(graph));
-            if (examples != null) digests.put(project.resolveSibling("railix.examples.json"), Sha256.hexDigest(examples));
-            final Path lock = project.resolveSibling("railix.dependencies.lock.json");
-            final Path custom = project.resolveSibling(CustomSteps.FILE);
-            if (Files.isRegularFile(lock) && Files.size(lock) <= MAX_DOCUMENT_BYTES)
-                digests.put(lock, Sha256.hexDigest(lock));
-            if (Files.isRegularFile(custom, LinkOption.NOFOLLOW_LINKS) && Files.size(custom) <= MAX_DOCUMENT_BYTES)
-                digests.put(custom, Sha256.hexDigest(custom));
-            return new RunInputs(project, Map.copyOf(digests));
-        }
-    }
-
-    /** Compare raw bytes so that a partially written replacement also counts as an edit. */
-    record RunInputs(Path project, Map<Path, String> digests) {
-        boolean changed() throws IOException {
-            for (final String name : PROJECT_DOCUMENTS) {
-                if (name.equals("railix.creator.json")) continue;
-                final Path file = name.equals("railix.project.json") ? project : project.resolveSibling(name);
-                final String original = digests.get(file);
-                if (original == null) {
-                    if (Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return true;
-                    continue;
-                }
-                if (name.equals(CustomSteps.FILE) && Files.isSymbolicLink(file)) return true;
-                try {
-                    if (!Files.isRegularFile(file) || Files.size(file) > MAX_DOCUMENT_BYTES
-                            || !original.equals(Sha256.hexDigest(file))) return true;
-                } catch (final NoSuchFileException removed) {
-                    return true;
-                }
-            }
-            return false;
-        }
+        final String source = readText(project);
+        final Path file = project.resolveSibling("railix.examples.json");
+        return Files.exists(file) ? combine(source, readText(file)) : new Read(identify(source, true), List.of());
     }
 
     /** Combines a graph and Example document, returning diagnostics for conflicts or invalid Examples. */
