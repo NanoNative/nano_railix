@@ -72,6 +72,7 @@ final class ApplicationBuilder {
         return api;
     }
 
+    /** Builds or reuses a development JAR. Close the returned lease after launch or on failure. */
     static DevelopmentBuild build(
             final Path projectFile,
             final CompileResult.Compiled compiled
@@ -79,6 +80,7 @@ final class ApplicationBuilder {
         return (DevelopmentBuild) build(projectFile, compiled, true, Map.of(), true);
     }
 
+    /** Enables observation and omits project documents. */
     static Artifact buildProduction(
             final Path projectFile,
             final CompileResult.Compiled compiled
@@ -86,14 +88,16 @@ final class ApplicationBuilder {
         return (Artifact) build(projectFile, compiled, false, Map.of(), true);
     }
 
+    /** Packages the snapshot with observation enabled. */
     static Artifact buildProduction(
             final Path projectFile,
-            final ProjectFiles.Build source
+            final ProjectSources.Build source
     ) throws IOException {
         return buildProduction(projectFile, source, true);
     }
 
-    static Artifact buildProduction(final Path projectFile, final ProjectFiles.Build source,
+    /** Only successfully compiled snapshots can be published. */
+    static Artifact buildProduction(final Path projectFile, final ProjectSources.Build source,
                                     final boolean observation) throws IOException {
         if (!(source.result() instanceof CompileResult.Compiled compiled))
             throw new IllegalArgumentException("Cannot package a rejected project.");
@@ -120,7 +124,7 @@ final class ApplicationBuilder {
         final String mainClass = development
                 ? compiled.developmentLauncherClass()
                 : compiled.applicationClass();
-        final String sourceIdentity = ProjectFiles.identity(compiled);
+        final String sourceIdentity = ProjectSources.identity(compiled);
         final String baseKey = buildKey(compiled, runtime.entries(), development);
         final MessageDigest publication = Sha256.newDigest();
         update(publication, baseKey);
@@ -261,6 +265,7 @@ final class ApplicationBuilder {
         }
     }
 
+    /** Includes the development runtime dependencies in the build key. */
     static String key(final CompileResult.Compiled compiled) throws IOException {
         return buildKey(compiled, runtime(
                 compiled.applicationDependencies(),
@@ -269,6 +274,7 @@ final class ApplicationBuilder {
         ).entries(), true);
     }
 
+    /** Reserves the build location until the returned lease is closed. */
     static DevelopmentBuild reserve(final Artifact artifact) throws IOException {
         final Path root = artifact.directory().getParent();
         synchronized (ApplicationBuilder.class) {
@@ -279,31 +285,50 @@ final class ApplicationBuilder {
             ); FileLock ignored = channel.lock()) {
                 // Reserve the location even after artifact loss; launch owns startup diagnostics.
                 // Existing artifacts must survive a failed launch.
-                return new DevelopmentBuild(new Artifact(artifact.directory(), artifact.source(), artifact.classes(),
+                return new DevelopmentBuild(new BuiltArtifact(artifact.directory(), artifact.source(), artifact.classes(),
                         artifact.jar(), artifact.fingerprint(), artifact.builtAt(), true));
             }
         }
     }
 
-    static void delete(final Artifact artifact) throws IOException {
+    /** Outcome of removing one published build. */
+    enum DeletionResult { DELETED, ABSENT, RETAINED_ACTIVE }
+
+    /**
+     * Removes the entire directory at the artifact's build path unless an active lease protects it.
+     * Returns {@link DeletionResult#ABSENT} for null input or when {@link Files#exists} cannot
+     * confirm the build directory exists after locking. This includes inaccessible paths.
+     * A missing {@code .railix} directory prevents opening {@code build.lock} and raises
+     * {@link NoSuchFileException}. Other I/O failures propagate.
+     */
+    static DeletionResult delete(final Artifact artifact) throws IOException {
         if (artifact == null) {
-            return;
+            return DeletionResult.ABSENT;
         }
-        final Path root = artifact.directory().getParent();
+        final Path directory = artifact.directory();
+        final Path root = directory.getParent();
         synchronized (ApplicationBuilder.class) {
             try (FileChannel channel = FileChannel.open(
                     root.resolveSibling("build.lock"),
                     StandardOpenOption.CREATE,
                     StandardOpenOption.WRITE
             ); FileLock ignored = channel.lock()) {
-                if (!activeApplication(artifact.directory())) {
-                    deleteTree(artifact.directory());
-                }
+                if (activeApplication(directory)) return DeletionResult.RETAINED_ACTIVE;
+                return deleteTree(directory) ? DeletionResult.DELETED : DeletionResult.ABSENT;
             }
         }
     }
 
-    static void prune(final Artifact retained) throws IOException {
+    /** Counts sibling development builds removed and those retained because of active leases. */
+    record PruneResult(int deleted, int retainedActive) { }
+
+    /**
+     * Removes inactive development builds beside the retained artifact.
+     * Both counts exclude the retained build, production builds and entries that cannot be
+     * identified as development builds, for example because access is denied.
+     * @throws IOException if locking, listing builds, checking leases or deleting a build fails
+     */
+    static PruneResult prune(final Artifact retained) throws IOException {
         final Path root = retained.directory().getParent();
         synchronized (ApplicationBuilder.class) {
             try (FileChannel channel = FileChannel.open(
@@ -311,20 +336,30 @@ final class ApplicationBuilder {
                     StandardOpenOption.CREATE,
                     StandardOpenOption.WRITE
             ); FileLock ignored = channel.lock(); var entries = Files.list(root)) {
+                int deleted = 0;
+                int retainedActive = 0;
                 for (final Path entry : entries
                         .filter(ApplicationBuilder::artifactDirectory)
                         .filter(ApplicationBuilder::developmentArtifact)
                         .filter(path -> !path.equals(retained.directory()))
                         .toList()) {
-                    if (!activeApplication(entry)) {
-                        deleteTree(entry);
+                    if (activeApplication(entry)) {
+                        retainedActive++;
+                    } else if (deleteTree(entry)) {
+                        deleted++;
                     }
                 }
+                return new PruneResult(deleted, retainedActive);
             }
         }
     }
 
-    /** Returns false while publication ownership defers cleanup; live sibling runtimes are retained. */
+    /**
+     * Removes stale runtime files and preserves active runtimes.
+     * Returns {@code false} only when a publication lease defers cleanup.
+     * A missing workspace or runtime directory counts as success ({@code true}).
+     * @throws IOException if another I/O error prevents cleanup
+     */
     static boolean cleanRuntime(final Artifact artifact) throws IOException {
         final Path build = artifact.directory().getParent();
         synchronized (ApplicationBuilder.class) {
@@ -368,7 +403,7 @@ final class ApplicationBuilder {
 
     private static Artifact artifact(final Path directory, final boolean reused) throws IOException {
         final Path jar = directory.resolve("application.jar");
-        return new Artifact(
+        return new BuiltArtifact(
                 directory,
                 source(directory),
                 directory.resolve("classes"),
@@ -807,7 +842,7 @@ final class ApplicationBuilder {
                 }
                 final String name = entry.getName();
                 StepCatalog.artifactEntry(name);
-                if (reservedResources.contains(name) || name.startsWith(ProjectFiles.ARCHIVE_ROOT))
+                if (reservedResources.contains(name) || name.startsWith(ProjectSources.ARCHIVE_ROOT))
                     throw new IOException("DEPENDENCY_RESERVED_RESOURCE_FORBIDDEN: Dependency JAR cannot provide generated application resource: " + name + ".");
                 if (entry.getSize() < 0 || entry.getSize() > StepCatalog.MAX_ARTIFACT_ENTRY_BYTES) {
                     throw new IOException("DEPENDENCY_ARTIFACT_ENTRY_SIZE_LIMIT: Dependency entry exceeds "
@@ -921,7 +956,7 @@ final class ApplicationBuilder {
     ) {
         final MessageDigest digest = Sha256.newDigest();
         update(digest, "railix-application-v5");
-        update(digest, ProjectFiles.identity(compiled));
+        update(digest, ProjectSources.identity(compiled));
         update(digest, development ? "development" : "production");
         update(digest, Runtime.version().toString());
         update(digest, System.getProperty("java.vendor"));
@@ -1160,17 +1195,19 @@ final class ApplicationBuilder {
         return false;
     }
 
-    private static void deleteTree(final Path directory) throws IOException {
+    private static boolean deleteTree(final Path directory) throws IOException {
         if (!Files.exists(directory)) {
-            return;
+            return false;
         }
         try (var files = Files.walk(directory)) {
             for (final Path path : files.sorted(Comparator.reverseOrder()).toList()) {
                 Files.delete(path);
             }
         }
+        return true;
     }
 
+    /** A build failure with a diagnostic code for the editor. */
     static final class GeneratedCompilationException extends IOException {
         private final String code;
 
@@ -1312,7 +1349,24 @@ final class ApplicationBuilder {
     private sealed interface Published permits Artifact, DevelopmentBuild {
     }
 
-    record Artifact(
+    /** A build issued by this builder. All paths are absolute. */
+    sealed interface Artifact extends Published permits BuiltArtifact {
+        Path directory();
+        Path source();
+        Path classes();
+        Path jar();
+
+        /** SHA-256 fingerprint of the JAR at publication time. */
+        String fingerprint();
+
+        /** JAR modification time at publication, in milliseconds since the epoch. */
+        long builtAt();
+
+        /** Whether the builder reused a previously published build. */
+        boolean reused();
+    }
+
+    private record BuiltArtifact(
             Path directory,
             Path source,
             Path classes,
@@ -1320,8 +1374,8 @@ final class ApplicationBuilder {
             String fingerprint,
             long builtAt,
             boolean reused
-    ) implements Published {
-        Artifact {
+    ) implements Artifact {
+        private BuiltArtifact {
             directory = directory.toAbsolutePath().normalize();
             source = source.toAbsolutePath().normalize();
             classes = classes.toAbsolutePath().normalize();
@@ -1329,6 +1383,7 @@ final class ApplicationBuilder {
         }
     }
 
+    /** Holds the publication lease while the editor starts the development application. */
     static final class DevelopmentBuild implements Published, AutoCloseable {
         private final Artifact artifact;
         private final ArtifactLease publication;

@@ -7,14 +7,17 @@ import dev.nanonative.railix.core.value.RailixJson;
 import dev.nanonative.railix.core.value.RailixValue;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.io.RandomAccessFile;
 import java.lang.management.ManagementFactory;
 import java.net.InetAddress;
 import java.net.ServerSocket;
@@ -22,9 +25,13 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.FileTime;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
@@ -48,6 +55,7 @@ import javax.tools.StandardLocation;
 import javax.tools.ToolProvider;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 
 @Timeout(40)
 final class RailixPackageIT {
@@ -72,6 +80,143 @@ final class RailixPackageIT {
 
         assertThat(runExecutable(noSystemJavaEnvironment(), "run", "Hello", "Railix"))
                 .isEqualTo(new ProcessResult(0, "[\"Hello\",\"Railix\"]"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "custom-steps, PROJECT_SOURCE_CHANGED",
+            "custom-steps, PROJECT_EDIT_PENDING",
+            "build, PROJECT_SOURCE_CHANGED",
+            "build, PROJECT_EDIT_PENDING"
+    })
+    void packagedRunRejectsEditsDuringCompilation(final String stage, final String diagnostic) throws Exception {
+        final Path project = Files.writeString(directory.resolve("railix.project.json"),
+                cliProject(new Assignment("result", "\"stale\"")));
+        Files.writeString(directory.resolve("railix.custom-steps.json"), """
+            {"format":1,"steps":[{"name":"Echo","source":"public static String echo(String text) { return text; }"}]}
+            """);
+        final Path journal = ProjectSources.journal(project);
+        final Map<String, String> environment = isolatedEnvironment(directory.resolve("home"));
+        final boolean pending = diagnostic.equals("PROJECT_EDIT_PENDING");
+        final ProcessResult rejected = runDuringEdit(environment, stage, () -> {
+            if (pending) {
+                Files.createDirectories(journal.getParent());
+                Files.writeString(journal, "{}");
+            } else {
+                Files.writeString(project, argumentProject());
+            }
+        });
+        assertThat(rejected.status()).as(rejected.output()).isEqualTo(2);
+        assertThat(rejected.output()).startsWith(diagnostic).doesNotContain("stale");
+
+        if (pending) {
+            Files.writeString(project, argumentProject());
+            Files.delete(journal);
+        }
+        assertThat(runExecutable(environment, "run", "new value", "--flag"))
+                .isEqualTo(new ProcessResult(0, "[\"new value\",\"--flag\"]"));
+    }
+
+    @Test
+    void packagedRunDetectsEditsWithTheSameSizeAndTimestamp() throws Exception {
+        final String source = cliProject(new Assignment("result", "\"stale\""));
+        final Path project = Files.writeString(directory.resolve("railix.project.json"), source);
+        final FileTime modified = Files.getLastModifiedTime(project);
+
+        final ProcessResult result = runDuringEdit(isolatedEnvironment(directory), "build", () -> {
+            Files.writeString(project, source.replace("stale", "fresh"));
+            Files.setLastModifiedTime(project, modified);
+        });
+        assertThat(result.status()).as(result.output()).isEqualTo(2);
+        assertThat(result.output()).startsWith("PROJECT_SOURCE_CHANGED").doesNotContain("stale");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"railix.examples.json", "railix.dependencies.lock.json", "railix.custom-steps.json"})
+    void packagedRunDetectsNewCompanionFiles(final String name) throws Exception {
+        Files.writeString(directory.resolve("railix.project.json"), argumentProject());
+        final ProcessResult result = runDuringEdit(isolatedEnvironment(directory), "build",
+                () -> Files.createFile(directory.resolve(name)));
+        assertThat(result.status()).as(result.output()).isEqualTo(2);
+        assertThat(result.output()).startsWith("PROJECT_SOURCE_CHANGED");
+    }
+
+    @Test
+    void packagedRunDetectsRemovalOfTheDependencyLock() throws Exception {
+        Files.writeString(directory.resolve("railix.project.json"), argumentProject());
+        final Path lock = Files.writeString(directory.resolve("railix.dependencies.lock.json"),
+                "{\"artifacts\":[],\"bundles\":[],\"format\":1}");
+
+        final ProcessResult result = runDuringEdit(isolatedEnvironment(directory), "build", () -> Files.delete(lock));
+        assertThat(result.status()).as(result.output()).isEqualTo(2);
+        assertThat(result.output()).startsWith("PROJECT_SOURCE_CHANGED");
+    }
+
+    @Test
+    void packagedRunAllowsIdenticalSourceAndLayoutEdits() throws Exception {
+        final Path project = Files.writeString(directory.resolve("railix.project.json"), argumentProject());
+        final ProcessResult result = runDuringEdit(isolatedEnvironment(directory), "build", () -> {
+            Files.writeString(project, argumentProject());
+            Files.writeString(directory.resolve("railix.creator.json"), CreatorDocument.EMPTY);
+        });
+        assertThat(result).isEqualTo(new ProcessResult(0, "[\"old\"]"));
+    }
+
+    @Test
+    void packagedRunRejectsALargeReplacementOnASmallHeap() throws Exception {
+        final Path project = Files.writeString(directory.resolve("railix.project.json"), argumentProject());
+        final Map<String, String> environment = new LinkedHashMap<>(isolatedEnvironment(directory.resolve("home")));
+        environment.put("JAVA_TOOL_OPTIONS", environment.get("JAVA_TOOL_OPTIONS") + " -Xmx64m");
+
+        final ProcessResult result = runDuringEdit(environment, "build", () -> {
+            try (RandomAccessFile replacement = new RandomAccessFile(project.toFile(), "rw")) {
+                replacement.setLength(40L * 1024 * 1024);
+            }
+        });
+        assertThat(result.status()).as(result.output()).isEqualTo(2);
+        assertThat(result.output()).startsWith("PROJECT_SOURCE_CHANGED");
+    }
+
+    @Test
+    void packagedRunChecksTheOriginalLockBytesBeforeDecoding() throws Exception {
+        installSqlBundle(directory);
+        Files.writeString(directory.resolve("railix.project.json"), argumentProject());
+        final Path lock = directory.resolve("railix.dependencies.lock.json");
+        final byte[] bytes = Files.readAllBytes(lock);
+        // The catalog accepts a replacement character in the origin. The file itself never changes during run.
+        final int origin = new String(bytes, StandardCharsets.US_ASCII).indexOf("test:sql-bundle");
+        assertThat(origin).isNotNegative();
+        bytes[origin] = (byte) 0xff;
+        Files.write(lock, bytes);
+
+        assertThat(runExecutable(isolatedEnvironment(directory), "run", "hello"))
+                .isEqualTo(new ProcessResult(0, "[\"hello\"]"));
+    }
+
+    private ProcessResult runDuringEdit(
+            final Map<String, String> environment, final String stage, final Executable edit
+    ) throws Exception {
+        final Path workspace = Files.createDirectories(directory.resolve(".railix"));
+        // Hold publication until the edit is visible, even on a fast compiler.
+        try (FileChannel channel = FileChannel.open(workspace.resolve("build.lock"),
+                StandardOpenOption.CREATE, StandardOpenOption.WRITE)) {
+            final FileLock lock = channel.lock();
+            final Process run = startExecutable(environment, "run", "old");
+            try {
+                final Path marker = workspace.resolve(stage);
+                final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+                while (!Files.exists(marker) && run.isAlive() && System.nanoTime() < deadline)
+                    Thread.sleep(5);
+                assertThat(marker).isDirectory();
+                assertDoesNotThrow(edit);
+                lock.release();
+                assertThat(run.waitFor(20, TimeUnit.SECONDS)).isTrue();
+                return awaitExecutable(run);
+            } finally {
+                if (run.isAlive())
+                    run.destroyForcibly().waitFor();
+            }
+        }
     }
 
     @ParameterizedTest
@@ -538,6 +683,14 @@ final class RailixPackageIT {
                 2,
                 "Cannot read project: railix.project.json"
         ));
+    }
+
+    @Test
+    void packagedExecutablePreservesTheEmptyProjectDiagnostic() throws Exception {
+        Files.createFile(directory.resolve("railix.project.json"));
+        final var expected = new ProcessResult(2, "PROJECT_SOURCE_REQUIRED  Project source must be supplied.");
+        assertThat(runExecutable(Map.of(), "run")).isEqualTo(expected);
+        assertThat(runExecutable(Map.of(), "build")).isEqualTo(expected);
     }
 
     @Test

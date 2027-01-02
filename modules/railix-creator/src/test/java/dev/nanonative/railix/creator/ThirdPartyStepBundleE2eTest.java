@@ -154,7 +154,7 @@ final class ThirdPartyStepBundleE2eTest {
     void artifactProjectSourcesResolveInstalledStepsThroughTheNormalCreator(final boolean include) throws Exception {
         final Workspace workspace = workspace(List.of(bundle("alpha", "external.alpha", "helper-", "-resource", Map.of(), Map.of())));
         final Path project = project(directory, "external.alpha");
-        final var artifact = ApplicationBuilder.buildProduction(project, ProjectFiles.build(project, workspace.railixHome(), include));
+        final var artifact = ApplicationBuilder.buildProduction(project, ProjectSources.compileSnapshot(project, workspace.railixHome(), include));
         final var observed=ProjectFiles.snapshot(artifact.jar(),include?directory.resolve("missing/railix.project.json"):project,
                 workspace.railixHome(),ProjectFiles.fromApplication(artifact.jar(),project,workspace.railixHome()).revision());
         assertThat(observed.catalog().find("external.alpha")).isPresent();
@@ -175,7 +175,7 @@ final class ThirdPartyStepBundleE2eTest {
     void restoringProjectSourcesWithMissingInstalledArtifactsDoesNotPublishAWorkspace() throws Exception {
         final Workspace workspace = workspace(List.of(bundle("alpha", "external.alpha", "helper-", "-resource", Map.of(), Map.of())));
         final Path project = project(directory, "external.alpha");
-        final var artifact = ApplicationBuilder.buildProduction(project, ProjectFiles.build(project, workspace.railixHome(), true));
+        final var artifact = ApplicationBuilder.buildProduction(project, ProjectSources.compileSnapshot(project, workspace.railixHome(), true));
         Files.move(workspace.store(), workspace.store().resolveSibling("unavailable-artifacts"));
         final Path target = directory.resolve("restored/railix.project.json");
         assertThatThrownBy(() -> ProjectFiles.fromApplication(artifact.jar(), target, workspace.railixHome()))
@@ -187,7 +187,7 @@ final class ThirdPartyStepBundleE2eTest {
     void projectPackagingUsesTheDependencyLockCapturedWithCompilation() throws Exception {
         final Workspace original = workspace(List.of(bundle("alpha", "external.alpha", "original-", "-resource", Map.of(), Map.of())));
         final Path project = project(directory, "external.alpha");
-        final var source = ProjectFiles.build(project, original.railixHome(), true);
+        final var source = ProjectSources.compileSnapshot(project, original.railixHome(), true);
         final String capturedLock = Files.readString(original.lock());
         workspace(List.of(bundle("replacement", "external.alpha", "replacement-", "-resource", Map.of(), Map.of())));
         final var artifact = ApplicationBuilder.buildProduction(project, source);
@@ -256,7 +256,7 @@ final class ThirdPartyStepBundleE2eTest {
         }
 
         Files.writeString(project, CreatorProjects.empty("recovered-startup"), StandardCharsets.UTF_8);
-        Files.writeString(project.resolveSibling("railix.examples.json"), ProjectFiles.EMPTY_EXAMPLES);
+        Files.writeString(project.resolveSibling("railix.examples.json"), ProjectSources.EMPTY_EXAMPLES);
         try (CreatorServer creator = CreatorServer.start(0, project, workspace.railixHome())) {
             assertThat(creator.baseUri().getPort()).isPositive();
         }
@@ -276,7 +276,7 @@ final class ThirdPartyStepBundleE2eTest {
         }
 
         Files.writeString(project, CreatorProjects.empty("recovered-activation"), StandardCharsets.UTF_8);
-        Files.writeString(project.resolveSibling("railix.examples.json"), ProjectFiles.EMPTY_EXAMPLES);
+        Files.writeString(project.resolveSibling("railix.examples.json"), ProjectSources.EMPTY_EXAMPLES);
         try (CreatorServer creator = CreatorServer.start(0, project, workspace.railixHome())) {
             assertThat(creator.baseUri().getPort()).isPositive();
         }

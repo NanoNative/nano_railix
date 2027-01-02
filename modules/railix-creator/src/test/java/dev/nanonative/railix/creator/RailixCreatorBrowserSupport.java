@@ -5968,7 +5968,7 @@ abstract class RailixCreatorBrowserSupport {
             final Path file = template.resolve("project.json");
             if (!project.equals("empty")) {
                 final String source = project.equals(CHOICE_PROJECT) ? choiceProject() : fourStepProject();
-                Files.writeString(file, ProjectFiles.identify(source, true));
+                Files.writeString(file, ProjectSources.identify(source, true));
             }
             // A fixed creation time keeps the fixture's procedural scenery repeatable.
             Files.writeString(template.resolve("railix.creator.json"), """
@@ -6725,7 +6725,7 @@ abstract class RailixCreatorBrowserSupport {
                   headers: mutationHeaders(),
                   body: source
                 }).then(async response => response.status + ' ' + await response.text())
-                """, ProjectFiles.identify(source, true));
+                """, ProjectSources.identify(source, true));
         assertThat(response).startsWith("200 ");
         page.reload();
         page.waitForFunction("""

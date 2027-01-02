@@ -309,7 +309,7 @@ final class GenericTriggerLifecycleE2eTest {
             final var document = CreatorServerE2eSupport.object(CreatorServerE2eSupport.request(
                     creator.baseUri(), "GET", "/api/project", "").body());
             assertThat(document.values().get("project")).isEqualTo(((RailixJson.Parsed) RailixJson.parse(
-                    ProjectFiles.identify(accepted, true))).value());
+                    ProjectSources.identify(accepted, true))).value());
             assertThat(Files.readString(project.resolveSibling("railix.examples.json"))).isEqualTo(persistedExamples);
             final var after = CreatorServerE2eSupport.application(creator.baseUri());
             assertThat(after.values().get("fingerprint")).isEqualTo(before.values().get("fingerprint"));

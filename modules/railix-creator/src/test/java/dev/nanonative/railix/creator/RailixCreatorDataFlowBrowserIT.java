@@ -327,7 +327,7 @@ final class RailixCreatorDataFlowBrowserIT extends RailixCreatorBrowserSupport {
     }
 
     Path buildSavedProject(final Path project) throws java.io.IOException {
-        final var build = ProjectFiles.build(project, directory.resolve("railix-home"), false);
+        final var build = ProjectSources.compileSnapshot(project, directory.resolve("railix-home"), false);
         return ApplicationBuilder.buildProduction(project, build).jar();
     }
 

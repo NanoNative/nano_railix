@@ -181,7 +181,7 @@ final class CreatorEditsE2eTest extends CreatorServerE2eSupport {
             assertThat(links(after, "inserted.next")).containsExactly(link("inserted.next", "end"));
             assertThat(links(after, "choice.otherwise")).isEqualTo(links(before, "choice.otherwise"));
             assertThat(links(after, "otherwise.next")).isEqualTo(links(before, "otherwise.next"));
-            assertThat(ProjectFiles.read(directory.resolve("project.json")).source()).isEqualTo(RailixJson.write(after));
+            assertThat(ProjectSources.read(directory.resolve("project.json")).source()).isEqualTo(RailixJson.write(after));
         }
     }
 

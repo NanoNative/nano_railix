@@ -18,7 +18,7 @@ final class CreatorProjects {
     }
 
     static String lowercaseCli() {
-        return ProjectFiles.identify(example("lowercase-app"), true);
+        return ProjectSources.identify(example("lowercase-app"), true);
     }
 
     /** Copies a complete example's source documents into a fresh test workspace. */
@@ -26,7 +26,7 @@ final class CreatorProjects {
         final Path example = Path.of("..", "..", "examples", name);
         Files.createDirectories(workspace);
         final Path project = Files.copy(example.resolve("railix.project.json"), workspace.resolve("railix.project.json"));
-        for (final String document : ProjectFiles.PROJECT_DOCUMENTS) {
+        for (final String document : ProjectSources.PROJECT_DOCUMENTS) {
             if (!document.equals("railix.project.json") && Files.exists(example.resolve(document))) {
                 Files.copy(example.resolve(document), workspace.resolve(document));
             }

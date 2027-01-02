@@ -1,5 +1,6 @@
 package dev.nanonative.railix.creator;
 
+import dev.nanonative.railix.core.project.CompileResult;
 import dev.nanonative.railix.core.step.StepDefinition;
 import dev.nanonative.railix.core.value.RailixData;
 import dev.nanonative.railix.core.value.RailixJson;
@@ -40,15 +41,13 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.BitSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.jar.JarEntry;
-import java.util.jar.JarFile;
-import java.util.jar.JarOutputStream;
 
 import static dev.nanonative.railix.core.step.StepDefinition.PathAccess.READ;
 import static dev.nanonative.railix.core.step.StepDefinition.PathAccess.READ_WRITE;
@@ -293,7 +292,7 @@ final class DevelopmentRuntimeGeneratedApplicationE2eTest {
     @Test
     void developmentArtifactWithoutCompiledExamplesFailsBeforeReadiness(@TempDir final Path workspace)
             throws Exception {
-        final DevelopmentRuntimeGeneratedProcess.Build corrupt = withoutExampleManifest(build, workspace);
+        final DevelopmentRuntimeGeneratedProcess.Build corrupt = buildWithExampleManifest(workspace, null);
         assertThat(corrupt.artifact().directory().getParent().resolveSibling("build.lock").startsWith(workspace))
                 .isTrue();
         try (var child = DevelopmentRuntimeGeneratedProcess.launch(corrupt).token(TOKEN)) {
@@ -308,7 +307,7 @@ final class DevelopmentRuntimeGeneratedApplicationE2eTest {
     void oversizedCompiledExampleManifestFailsBeforeReadiness(@TempDir final Path workspace) throws Exception {
         assertInvalidExampleManifest(
                 workspace,
-                " ".repeat(4_194_305).getBytes(StandardCharsets.UTF_8),
+                " ".repeat(4_194_305),
                 "Compiled development Examples exceed 4194304 bytes."
         );
     }
@@ -3435,20 +3434,7 @@ final class DevelopmentRuntimeGeneratedApplicationE2eTest {
             final String manifest,
             final String message
     ) throws Exception {
-        assertInvalidExampleManifest(workspace, manifest.getBytes(StandardCharsets.UTF_8), message);
-    }
-
-    private void assertInvalidExampleManifest(
-            final Path workspace,
-            final byte[] manifest,
-            final String message
-    ) throws Exception {
-        final DevelopmentRuntimeGeneratedProcess.Build corrupt = rewriteExampleManifest(
-                build,
-                workspace,
-                manifest,
-                "invalid-examples"
-        );
+        final DevelopmentRuntimeGeneratedProcess.Build corrupt = buildWithExampleManifest(workspace, manifest);
         try (var child = DevelopmentRuntimeGeneratedProcess.launch(corrupt).token(TOKEN)) {
             child.closeOwner();
 
@@ -3472,55 +3458,23 @@ final class DevelopmentRuntimeGeneratedApplicationE2eTest {
                 + "\"name\":\"case\",\"index\":0,\"node\":0}";
     }
 
-    private static DevelopmentRuntimeGeneratedProcess.Build withoutExampleManifest(
-            final DevelopmentRuntimeGeneratedProcess.Build source,
-            final Path workspace
-    ) throws IOException {
-        return rewriteExampleManifest(source, workspace, null, "missing-examples");
-    }
-
-    private static DevelopmentRuntimeGeneratedProcess.Build rewriteExampleManifest(
-            final DevelopmentRuntimeGeneratedProcess.Build source,
+    private DevelopmentRuntimeGeneratedProcess.Build buildWithExampleManifest(
             final Path workspace,
-            final byte[] replacement,
-            final String fingerprint
+            final String replacement
     ) throws IOException {
-        final Path directory = Files.createDirectories(workspace.resolve(".railix/build").resolve(fingerprint));
-        final Path jar = directory.resolve("application.jar");
-        try (JarFile input = new JarFile(source.artifact().jar().toFile());
-             JarOutputStream output = new JarOutputStream(Files.newOutputStream(jar))) {
-            for (final JarEntry entry : input.stream().toList()) {
-                final boolean exampleManifest = "META-INF/railix/examples.json".equals(entry.getName());
-                if (exampleManifest && replacement == null) {
-                    continue;
-                }
-                final JarEntry copy = new JarEntry(entry.getName());
-                copy.setTime(entry.getTime());
-                output.putNextEntry(copy);
-                if (exampleManifest) {
-                    output.write(replacement);
-                } else if (!entry.isDirectory()) {
-                    try (var bytes = input.getInputStream(entry)) {
-                        bytes.transferTo(output);
-                    }
-                }
-                output.closeEntry();
-            }
+        final var original = build.compiled();
+        final var resources = new HashMap<>(original.developmentResources());
+        final String manifest = "META-INF/railix/examples.json";
+        if (replacement == null) resources.remove(manifest);
+        else resources.put(manifest, replacement);
+        final var compiled = new CompileResult.Compiled(
+                original.source(), original.applicationClass(), original.productionApplicationSource(),
+                original.developmentApplicationSource(), original.developmentLauncherClass(),
+                original.developmentLauncherSource(), resources, original.applicationDependencies());
+        final Path project = workspace.resolve("railix.project.json");
+        try (var publication = ApplicationBuilder.build(project, compiled)) {
+            return new DevelopmentRuntimeGeneratedProcess.Build(project, compiled, publication.artifact());
         }
-        final ApplicationBuilder.Artifact original = source.artifact();
-        return new DevelopmentRuntimeGeneratedProcess.Build(
-                source.project(),
-                source.compiled(),
-                new ApplicationBuilder.Artifact(
-                        directory,
-                        original.source(),
-                        original.classes(),
-                        jar,
-                        fingerprint,
-                        Files.getLastModifiedTime(jar).toMillis(),
-                        false
-                )
-        );
     }
 
     private static HttpResponse<String> request(

@@ -16,6 +16,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.jar.JarFile;
@@ -23,10 +24,109 @@ import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @Timeout(120)
 final class ProjectSourceArtifactsE2eTest {
     @TempDir Path directory;
+
+    @Test
+    void compiledSnapshotKeepsOriginalDocumentsInDeterministicOrder() throws Exception {
+        final Path project = Files.writeString(directory.resolve("railix.project.json"), CreatorProjects.nestedLowercase());
+        Files.writeString(directory.resolve("railix.creator.json"), CreatorDocument.EMPTY);
+        final Path home = directory.resolve("home");
+        final var source = (ProjectSources.Build.Compiled) ProjectSources.compileSnapshot(project, home, true);
+        final var documents = new LinkedHashMap<String, String>();
+        source.documents().keySet().stream().sorted(java.util.Comparator.reverseOrder())
+                .forEach(key -> documents.put(key, source.documents().get(key)));
+        final var snapshot = new ProjectSources.Build.Compiled(source.result(), documents, source.catalog());
+        documents.put(ProjectSources.ARCHIVE_ROOT + "railix.project.json",
+                CreatorProjects.nestedLowercase().replace("text.lowercase", "text.uppercase"));
+        assertThat(snapshot.documents()).containsExactlyEntriesOf(source.documents());
+        assertThatThrownBy(() -> snapshot.documents().clear()).isInstanceOf(UnsupportedOperationException.class);
+
+        final var artifact = ApplicationBuilder.buildProduction(project, snapshot);
+        assertThat(ApplicationBuilder.buildProduction(project, source).jar()).isEqualTo(artifact.jar());
+        final var restored = ProjectFiles.fromApplication(artifact.jar(), directory.resolve("restored/railix.project.json"), home);
+        assertThat(restored.project()).hasSameTextualContentAs(project);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"nodes\":[42]}", "{\"nodes\":[{\"id\":\"trigger\",\"examples\":[false]}]}"})
+    void splitRejectsNonObjectNodesAndExamples(final String source) {
+        assertThatThrownBy(() -> ProjectSources.split(source, ProjectSources.EMPTY_EXAMPLES))
+                .isInstanceOf(java.io.IOException.class)
+                .hasMessage("Cannot save invalid project or Example documents.");
+    }
+
+    @Test
+    void buildNormalizesThePathBeforeCheckingForTheProject() throws Exception {
+        final Path project = Files.writeString(directory.resolve("railix.project.json"), CreatorProjects.nestedLowercase());
+        final Result build = run(List.of("build", project.resolve(".").toString()));
+        assertThat(build.status()).as(build.output()).isZero();
+
+        final Result missing = run(List.of("build", directory.resolve("./missing.json").toString()));
+        assertThat(missing.status()).isEqualTo(2);
+        assertThat(missing.output().strip()).isEqualTo(
+                "PROJECT_SOURCE_REQUIRED: Select an existing project file: " + directory.resolve("missing.json"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void buildCanDisableObservationWithOrWithoutProjectDocuments(final boolean include) throws Exception {
+        final Path project = Files.writeString(directory.resolve("selected project.json"), CreatorProjects.nestedLowercase());
+        final var arguments = new ArrayList<>(List.of("build", project.toString(), "--no-observation"));
+        if (include) arguments.add("--include-project");
+        final Result build = run(arguments);
+        assertThat(build.status()).as(build.output()).isZero();
+        try (JarFile jar = new JarFile(build.output().strip())) {
+            assertThat(jar.getManifest().getMainAttributes().getValue("Railix-Observation")).isEqualTo("false");
+            assertThat(jar.getJarEntry("META-INF/railix/project/railix.project.json") != null).isEqualTo(include);
+        }
+    }
+
+    @Test
+    void linkedProjectKeepsCompanionFilesAndBuildsBesideTheLink() throws Exception {
+        final Path source = Files.writeString(directory.resolve("source.json"), CreatorProjects.nestedLowercase());
+        final Path workspace = Files.createSymbolicLink(directory.resolve("workspace"),
+                Files.createDirectory(directory.resolve("actual")));
+        final Path project = Files.createSymbolicLink(workspace.resolve("railix.project.json"), source);
+        Files.writeString(workspace.resolve("railix.creator.json"), CreatorDocument.EMPTY);
+
+        final Result build = run(List.of("build", project.toString(), "--include-project"));
+        assertThat(build.status()).as(build.output()).isZero();
+        final Path artifact = Path.of(build.output().strip());
+        assertThat(artifact).startsWithRaw(workspace.resolve(".railix/build"));
+        try (JarFile jar = new JarFile(artifact.toFile())) {
+            assertThat(jar.getJarEntry("META-INF/railix/project/railix.creator.json")).isNotNull();
+        }
+        assertThat(directory.resolve(".railix")).doesNotExist();
+    }
+
+    @Test
+    void runDuringShutdownCannotLeaveAnApplicationRunning() throws Exception {
+        Files.writeString(directory.resolve("railix.project.json"), CreatorProjects.nestedLowercase());
+        final Process client = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-Duser.home=" + directory.resolve("home"), "-cp", System.getProperty("java.class.path"),
+                ShutdownClient.class.getName()).directory(directory.toFile()).redirectErrorStream(true).start();
+        try {
+            assertThat(client.waitFor(45, TimeUnit.SECONDS)).isTrue();
+            assertThat(client.exitValue()).isZero();
+            assertThat(client.inputReader().readAllAsString()).contains("children after rejection: 0");
+        } finally { stop(client); }
+    }
+
+    private static class ShutdownClient {
+        public static void main(final String[] args) {
+            Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+                try {
+                    RailixMain.run(new String[]{"run"});
+                } catch (final IllegalStateException shuttingDown) {
+                    System.out.println("children after rejection: " + ProcessHandle.current().children().count());
+                }
+            }));
+        }
+    }
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
@@ -42,6 +142,7 @@ final class ProjectSourceArtifactsE2eTest {
         try (JarFile jar = new JarFile(artifact.toFile())) {
             assertThat(jar.getManifest().getMainAttributes().getValue("Railix-Project-Id"))
                     .matches("sha256-[a-f0-9]{64}");
+            assertThat(jar.getManifest().getMainAttributes().getValue("Railix-Observation")).isEqualTo("true");
             assertThat(jar.getJarEntry("META-INF/railix/project/railix.project.json") != null).isEqualTo(include);
             assertThat(jar.stream().map(e -> e.getName()))
                     .noneMatch(name -> name.endsWith("topology.json") || name.endsWith("ExampleAssertions.class"));
@@ -98,7 +199,7 @@ final class ProjectSourceArtifactsE2eTest {
     void packagesOriginalSeparateDocumentsAndKeepsBothBuildOptionsIndependent() throws Exception {
         final Path source = directory.resolve("source/railix.project.json");
         Files.createDirectories(source.getParent());
-        final var documents = ProjectFiles.split(ProjectFiles.identify(CreatorProjects.nestedLowercase(), true), ProjectFiles.EMPTY_EXAMPLES);
+        final var documents = ProjectSources.split(ProjectSources.identify(CreatorProjects.nestedLowercase(), true), ProjectSources.EMPTY_EXAMPLES);
         Files.writeString(source, documents.project());
         Files.writeString(source.resolveSibling("railix.examples.json"), documents.examples());
         Files.writeString(source.resolveSibling("railix.creator.json"), CreatorDocument.EMPTY);
@@ -187,7 +288,7 @@ final class ProjectSourceArtifactsE2eTest {
         final Path project = directory.resolve("railix.project.json");
         try (var file = java.nio.channels.FileChannel.open(project, java.nio.file.StandardOpenOption.CREATE_NEW,
                 java.nio.file.StandardOpenOption.WRITE)) {
-            file.position(ProjectFiles.MAX_DOCUMENT_BYTES);
+            file.position(ProjectSources.MAX_DOCUMENT_BYTES);
             file.write(java.nio.ByteBuffer.wrap(new byte[] {' '}));
         }
         final Result local = run(List.of("build", project.toString()));
@@ -198,9 +299,9 @@ final class ProjectSourceArtifactsE2eTest {
         manifest.getMainAttributes().putValue("Manifest-Version", "1.0");
         manifest.getMainAttributes().putValue("Railix-Project-Id", "sha256-" + "0".repeat(64));
         try (var output = new JarOutputStream(Files.newOutputStream(jar), manifest)) {
-            output.putNextEntry(new JarEntry(ProjectFiles.ARCHIVE_ROOT + "railix.project.json"));
+            output.putNextEntry(new JarEntry(ProjectSources.ARCHIVE_ROOT + "railix.project.json"));
             final byte[] buffer = new byte[8192];
-            for (int bytes = 0; bytes <= ProjectFiles.MAX_DOCUMENT_BYTES; bytes += buffer.length) output.write(buffer);
+            for (int bytes = 0; bytes <= ProjectSources.MAX_DOCUMENT_BYTES; bytes += buffer.length) output.write(buffer);
             output.closeEntry();
         }
         final Path target = directory.resolve("restored/railix.project.json");
@@ -232,7 +333,7 @@ final class ProjectSourceArtifactsE2eTest {
         Files.createDirectories(project.getParent()); Files.writeString(project, CreatorProjects.nestedLowercase());
         final Result artifact = run(List.of("build", project.toString()));
         assertThat(artifact.status()).as(artifact.output()).isZero();
-        final Path journal = ProjectFiles.journal(project);
+        final Path journal = ProjectSources.journal(project);
         Files.createDirectories(journal.getParent()); Files.writeString(journal, "unfinished");
         final Result blocked = run(build ? List.of("build", project.toString(), "--include-project")
                 : List.of("creator", project.toString(), "--application", artifact.output().strip()));
@@ -256,7 +357,7 @@ final class ProjectSourceArtifactsE2eTest {
             final int length = Short.toUnsignedInt(data.getShort(offset + 28));
             if (offset + 46 + length > bytes.length) continue;
             final String name = new String(bytes, offset + 46, length, java.nio.charset.StandardCharsets.UTF_8);
-            if (name.equals(ProjectFiles.ARCHIVE_ROOT + "railix.project.json")) {
+            if (name.equals(ProjectSources.ARCHIVE_ROOT + "railix.project.json")) {
                 data.putInt(offset + 24, data.getInt(offset + 24) + adjustment); changed = true; break;
             }
         }
@@ -308,7 +409,7 @@ final class ProjectSourceArtifactsE2eTest {
             } finally { stop(tool); }
         }
         final Path tampered = directory.resolve("tampered.jar");
-        rewrite(signed, tampered, ProjectFiles.ARCHIVE_ROOT + "railix.project.json",
+        rewrite(signed, tampered, ProjectSources.ARCHIVE_ROOT + "railix.project.json",
                 CreatorProjects.nestedLowercase().replace("text.lowercase", "text.uppercase"));
         final Path target = directory.resolve("restored/railix.project.json");
         final Result opened = run(List.of("creator", target.toString(), "--application", tampered.toString()));
@@ -322,7 +423,7 @@ final class ProjectSourceArtifactsE2eTest {
     void bothSourceVariantsReportTheSamePhysicalExampleField(final boolean embedded) throws Exception {
         final Path source = directory.resolve("source/railix.project.json");
         Files.createDirectories(source.getParent());
-        final var documents = ProjectFiles.split(ProjectFiles.identify(CreatorProjects.nestedLowercase(), true), ProjectFiles.EMPTY_EXAMPLES);
+        final var documents = ProjectSources.split(ProjectSources.identify(CreatorProjects.nestedLowercase(), true), ProjectSources.EMPTY_EXAMPLES);
         Files.writeString(source, documents.project());
         final String invalid = documents.examples().replace("\"payload\":[],", "");
         final Result result;
@@ -331,7 +432,7 @@ final class ProjectSourceArtifactsE2eTest {
             final Result built = run(List.of("build", source.toString(), "--include-project"));
             assertThat(built.status()).as(built.output()).isZero();
             final Path corrupt = directory.resolve("invalid-example.jar");
-            rewrite(Path.of(built.output().strip()), corrupt, ProjectFiles.ARCHIVE_ROOT + "railix.examples.json", invalid);
+            rewrite(Path.of(built.output().strip()), corrupt, ProjectSources.ARCHIVE_ROOT + "railix.examples.json", invalid);
             result = run(List.of("creator", directory.resolve("restored/railix.project.json").toString(), "--application", corrupt.toString()));
             assertThat(directory.resolve("restored")).doesNotExist();
         } else {
