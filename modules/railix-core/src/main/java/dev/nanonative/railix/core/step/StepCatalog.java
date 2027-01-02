@@ -271,7 +271,21 @@ public final class StepCatalog {
         if (lock == null || store == null) {
             throw new IllegalArgumentException("Dependency lock and store cannot be Java null.");
         }
-        final String source;
+        return installSource(new String(readLock(lock), StandardCharsets.UTF_8), store);
+    }
+
+    /**
+     * Reads the original dependency lock bytes for callers that need to track the input used for installation.
+     *
+     * @param lock path to the project's dependency lock
+     * @return a caller-owned byte array containing the complete file, up to 4 MiB
+     * @throws IllegalArgumentException if the path is Java {@code null}
+     * @throws DependencyException if the file cannot be read or exceeds the size limit
+     */
+    public static byte[] readLock(final Path lock) throws DependencyException {
+        if (lock == null)
+            throw new IllegalArgumentException("Dependency lock cannot be Java null.");
+
         try (InputStream input = Files.newInputStream(lock)) {
             if (Files.size(lock) > LOCK_LIMIT) {
                 throw failure("DEPENDENCY_LOCK_NON_CANONICAL", "Dependency lock exceeds " + LOCK_LIMIT + " bytes.");
@@ -280,13 +294,12 @@ public final class StepCatalog {
             if (bytes.length > LOCK_LIMIT) {
                 throw failure("DEPENDENCY_LOCK_NON_CANONICAL", "Dependency lock exceeds " + LOCK_LIMIT + " bytes.");
             }
-            source = new String(bytes, StandardCharsets.UTF_8);
+            return bytes;
         } catch (final DependencyException exception) {
             throw exception;
         } catch (final IOException exception) {
             throw failure("DEPENDENCY_LOCK_REQUIRED", "Dependency lock cannot be read: " + lock + ".", exception);
         }
-        return installSource(source, store);
     }
 
     /**

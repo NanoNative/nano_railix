@@ -26,6 +26,7 @@ import java.util.stream.Stream;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 final class StepDependencyLockE2eTest {
@@ -33,6 +34,21 @@ final class StepDependencyLockE2eTest {
 
     @TempDir
     Path directory;
+
+    @Test
+    void readLockKeepsTheOriginalBytesAtTheSizeLimit() throws IOException {
+        final byte[] bytes = new byte[4 * 1024 * 1024];
+        bytes[bytes.length - 1] = (byte) 0xff;
+        final Path lock = Files.write(directory.resolve("lock.json"), bytes);
+
+        assertThat(StepCatalog.readLock(lock)).isEqualTo(bytes);
+    }
+
+    @Test
+    void readLockRequiresAPath() {
+        assertThatThrownBy(() -> StepCatalog.readLock(null))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
 
     @Test
     void dependencyLockMustExist() throws IOException {

@@ -22,8 +22,8 @@ final class RailixCommands {
      * @throws java.nio.file.InvalidPathException if the project path cannot be parsed
      */
     static int build(final List<String> arguments) {
-        final var files = new ArrayList<>(arguments);
-        final var options = new ArrayList<BuildOption>();
+        final ArrayList<String> files = new ArrayList<>(arguments);
+        final ArrayList<BuildOption> options = new ArrayList<>();
         // Remove each flag once so duplicate and unknown flags both fail the usage check.
         if (files.remove("--include-project")) options.add(BuildOption.INCLUDE_PROJECT);
         if (files.remove("--no-observation")) options.add(BuildOption.DISABLE_OBSERVATION);

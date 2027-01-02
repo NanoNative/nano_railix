@@ -20,6 +20,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.BiConsumer;
 
 /** Project-owned source and bundle preparation for ordinary Java Steps. */
 final class CustomSteps {
@@ -43,7 +44,7 @@ final class CustomSteps {
     }
 
     private static Saved saved(final RailixValue value, final int position) throws IOException {
-        final var record = record(value);
+        final RailixValue.ObjectValue record = record(value);
         final String name = text(record, "name");
         return new Saved(identifier(name), name, text(record, "source"), position);
     }
@@ -77,7 +78,7 @@ final class CustomSteps {
 
     /** Returns the edited document, or empty if the selection no longer matches its saved position. */
     static Optional<String> deletion(final String document, final Saved step) throws IOException {
-        final var steps = records(document);
+        final List<RailixValue> steps = records(document);
         final int position = step.position();
         if (position < 0 || position >= steps.size() || !step.equals(saved(steps.get(position), position)))
             return Optional.empty();
@@ -93,12 +94,18 @@ final class CustomSteps {
 
     /** Reads the custom Step document, returning an empty one when absent. Other I/O failures propagate. */
     static String read(final Path project) throws IOException {
+        return read(project, ProjectSources.NO_CAPTURE);
+    }
+
+    static String read(final Path project, final BiConsumer<Path, byte[]> capture) throws IOException {
         final Path file = project.resolveSibling(FILE);
-        if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS))
+        if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+            capture.accept(file, null);
             return "{\"format\":1,\"steps\":[]}";
+        }
         if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
             throw new IOException("Custom Step source must be a regular project file.");
-        return ProjectSources.readText(file);
+        return ProjectSources.readText(file, capture);
     }
 
     static StepCatalog compileAndInstall(final StepCatalog base, final Path project, final String document) throws IOException {
@@ -138,7 +145,7 @@ final class CustomSteps {
         final List<RailixValue> next = new ArrayList<>(previous);
         next.add(Math.min(step.position(), next.size()), RailixValue.object(Map.of(
                 "name", RailixValue.string(step.name()), "source", RailixValue.string(step.source()))));
-        final var document = RailixJson.write(RailixValue.object(Map.of("format", RailixValue.number(1),
+        final Optional<String> document = RailixJson.write(RailixValue.object(Map.of("format", RailixValue.number(1),
                 "steps", RailixValue.array(next))), ProjectSources.MAX_DOCUMENT_BYTES);
         if (document.isEmpty())
             return new Rejected(List.of(new Diagnostic("CUSTOM_STEP_INVALID",

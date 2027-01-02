@@ -47,6 +47,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -244,7 +245,7 @@ public final class CreatorServer implements AutoCloseable {
         final boolean projectExists = Files.exists(absoluteProject);
         if (!projectExists && Files.exists(absoluteProject.resolveSibling("railix.examples.json")))
             throw new IOException("An Example file already exists here. Restore or open its project before creating another one.");
-        final var documents = projectExists ? ProjectSources.read(absoluteProject)
+        final ProjectSources.Read documents = projectExists ? ProjectSources.read(absoluteProject)
                 : new ProjectSources.Read(defaultProject(absoluteProject, catalog), List.of());
         if (!documents.diagnostics().isEmpty()) {
             final var diagnostic = documents.diagnostics().getFirst();
@@ -2509,7 +2510,7 @@ public final class CreatorServer implements AutoCloseable {
                 previousSource = source;
                 previousCreator = creatorValue;
                 previousMetadata = Files.readString(creatorFile);
-                final var documents = ProjectSources.read(projectFile);
+                final ProjectSources.Read documents = ProjectSources.read(projectFile);
                 if (documents.examples().isEmpty() || !documents.source().equals(previousSource)
                         || creatorDiagnostics.isEmpty() && !previousMetadata.equals(RailixJson.write(previousCreator)))
                     return json(409, RailixValue.object(Map.of("message", RailixValue.string("Project files changed outside Creator. Restart to load them before editing."))));
@@ -2631,7 +2632,7 @@ public final class CreatorServer implements AutoCloseable {
                     if (undo || redo) moveHistory(historical, undo);
                     else if (functional || !previousCreator.equals(creatorValue)) {
                         final var acceptedProject = (RailixValue.ObjectValue) ((RailixJson.Parsed) RailixJson.parse(source)).value();
-                        final var nextExpectations = ProjectFiles.expectations(ProjectSources.readText(projectFile.resolveSibling("railix.examples.json")));
+                        final RailixValue.ObjectValue nextExpectations = ProjectFiles.expectations(ProjectSources.readText(projectFile.resolveSibling("railix.examples.json")));
                         recordHistory(new FlowHistory(CreatorChanges.delta(project, acceptedProject),
                                 CreatorChanges.delta(acceptedProject, project), CreatorChanges.delta(previousCreator, creatorValue),
                                 CreatorChanges.delta(creatorValue, previousCreator), CreatorChanges.diff(previousExpectations, nextExpectations),
@@ -3240,7 +3241,7 @@ public final class CreatorServer implements AutoCloseable {
                 if (!open.get() || deploymentPending || visibleEdit != null) return unavailable("application");
                 project = source; metadata = creatorValue; revision = sourceRevision;
             }
-            final var documents = ProjectSources.read(projectFile);
+            final ProjectSources.Read documents = ProjectSources.read(projectFile);
             if (documents.examples().isEmpty() || !documents.source().equals(project))
                 return json(409, RailixValue.object(Map.of("status", RailixValue.string("edit-conflict"))));
             final Path file = projectFile.resolveSibling("railix.examples.json");
@@ -3700,8 +3701,8 @@ public final class CreatorServer implements AutoCloseable {
                 if (selection.isEmpty())
                     return json(404, RailixValue.object(Map.of("message", RailixValue.string("This project has no such custom Step."))));
                 if (customStepUsed(id)) return customStepInUse();
-                final var step = selection.orElseThrow();
-                final var deletion = CustomSteps.deletion(document, step);
+                final CustomSteps.Saved step = selection.orElseThrow();
+                final Optional<String> deletion = CustomSteps.deletion(document, step);
                 if (deletion.isEmpty() || !document.equals(CustomSteps.read(projectFile))) return customSourceConflict();
                 publishCustomDocument(catalog.withoutDefinition(id), deletion.orElseThrow());
                 recordCustomStepHistory(step, false);
@@ -3722,7 +3723,7 @@ public final class CreatorServer implements AutoCloseable {
         final String next;
         // Undo creation and Redo deletion both remove the definition.
         if (entry.created() == undo) {
-            final var deletion = CustomSteps.deletion(document, entry.step());
+            final Optional<String> deletion = CustomSteps.deletion(document, entry.step());
             if (deletion.isEmpty())
                 return customStepConflict("The custom Step changed. Restart before changing its history.");
             next = deletion.orElseThrow();

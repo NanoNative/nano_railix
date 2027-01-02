@@ -70,7 +70,7 @@ final class ProjectFiles {
                 final Diagnostic diagnostic = documents.diagnostics().getFirst();
                 throw new IOException(diagnostic.code() + " " + diagnostic.path() + " " + diagnostic.message());
             }
-            final var result = ProjectCompiler.compileApplication(documents.source(), ProjectSources.catalog(candidate, home));
+            final CompileResult result = ProjectCompiler.compileApplication(documents.source(), ProjectSources.catalog(candidate, home));
             if (!(result instanceof CompileResult.Compiled compiled)) {
                 final Diagnostic diagnostic = documents.locations(((CompileResult.Rejected) result).diagnostics()).getFirst();
                 throw new IOException(diagnostic.code() + " " + diagnostic.path() + " " + diagnostic.message());
@@ -167,7 +167,7 @@ final class ProjectFiles {
     /** Captures original project documents for an observed build, never persisting a derived topology. */
     static Snapshot snapshot(final Path artifact, final Path local, final Path home, final String revision) throws IOException {
         if (Files.isRegularFile(local)) {
-            final var result = ProjectSources.compileSnapshot(local, home, true);
+            final ProjectSources.Build result = ProjectSources.compileSnapshot(local, home, true);
             if (result instanceof ProjectSources.Build.Compiled compiled && ProjectSources.identity(compiled.result()).equals(revision))
                 return snapshot(compiled);
         }
@@ -186,7 +186,7 @@ final class ProjectFiles {
             } catch (final IOException unreadable) {
                 throw archiveFailure(unreadable);
             }
-            final var result = ProjectSources.compileSnapshot(temporary.resolve("railix.project.json"), home, true);
+            final ProjectSources.Build result = ProjectSources.compileSnapshot(temporary.resolve("railix.project.json"), home, true);
             if (!(result instanceof ProjectSources.Build.Compiled compiled)) {
                 final Diagnostic diagnostic = ((ProjectSources.Build.Rejected) result).result().diagnostics().getFirst();
                 throw new IOException(diagnostic.code() + " " + diagnostic.path() + " " + diagnostic.message());
@@ -203,7 +203,7 @@ final class ProjectFiles {
     }
 
     private static Snapshot snapshot(final ProjectSources.Build.Compiled build) throws IOException {
-        final var metadata = CreatorDocument.parse(build.documents().getOrDefault(ProjectSources.ARCHIVE_ROOT + "railix.creator.json", CreatorDocument.EMPTY),
+        final CreatorDocument.Result metadata = CreatorDocument.parse(build.documents().getOrDefault(ProjectSources.ARCHIVE_ROOT + "railix.creator.json", CreatorDocument.EMPTY),
                 build.result().source(), build.catalog());
         if (!metadata.diagnostics().isEmpty()) throw new IOException("Observed Creator metadata is invalid.");
         return new Snapshot(build.result().source(), metadata.value(), build.catalog());
@@ -289,7 +289,7 @@ final class ProjectFiles {
         candidates.forEach((key, value) -> after.put(key, RailixValue.string(value)));
         if (candidates.containsKey("project")) {
             final var examples = before.values().get("examples");
-            final var documents = ProjectSources.split(candidates.get("project"), examples instanceof RailixValue.StringValue text
+            final ProjectSources.Documents documents = ProjectSources.split(candidates.get("project"), examples instanceof RailixValue.StringValue text
                     ? text.value() : ProjectSources.EMPTY_EXAMPLES);
             after.put("project", RailixValue.string(documents.project()));
             after.put("examples", RailixValue.string(candidates.getOrDefault("examples", documents.examples())));
@@ -316,7 +316,7 @@ final class ProjectFiles {
             if (!(after.values().get("project") instanceof RailixValue.StringValue nextProject)
                     || !(after.values().get("examples") instanceof RailixValue.StringValue nextExamples))
                 throw new IOException("The planned project documents are invalid.");
-            final var next = ProjectSources.combine(nextProject.value(), nextExamples.value());
+            final ProjectSources.Read next = ProjectSources.combine(nextProject.value(), nextExamples.value());
             if (!next.diagnostics().isEmpty()) throw new IOException("The planned project documents are invalid.");
             // History restoration must write its expectations with the case, not in a later partial state.
             if (next.source().equals(source)) documents = new ProjectSources.Documents(nextProject.value(), nextExamples.value());
@@ -334,7 +334,7 @@ final class ProjectFiles {
     }
 
     static RailixValue.ObjectValue readPlan(final Path project) throws IOException {
-        final var parsed = RailixJson.parse(Files.readString(ProjectSources.journal(project), StandardCharsets.UTF_8));
+        final RailixJson.Result parsed = RailixJson.parse(Files.readString(ProjectSources.journal(project), StandardCharsets.UTF_8));
         if (!(parsed instanceof RailixJson.Parsed valid) || !(valid.value() instanceof RailixValue.ObjectValue root)
                 || !(root.values().get("before") instanceof RailixValue.ObjectValue)
                 || !(root.values().get("after") instanceof RailixValue.ObjectValue))
@@ -379,7 +379,7 @@ final class ProjectFiles {
             throw new IOException("The interrupted editor transaction is invalid. Preserve " + journal + " for recovery.");
         if (!planned && backup.values().containsKey("examples") && candidates.containsKey("project")) {
             final var previous = backup.values().get("examples");
-            final var documents = ProjectSources.split(candidates.get("project"), previous instanceof RailixValue.StringValue text
+            final ProjectSources.Documents documents = ProjectSources.split(candidates.get("project"), previous instanceof RailixValue.StringValue text
                     ? text.value() : ProjectSources.EMPTY_EXAMPLES);
             desired.put("project", documents.project()); desired.put("examples", documents.examples());
         }

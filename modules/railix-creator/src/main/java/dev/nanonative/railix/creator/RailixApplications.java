@@ -5,13 +5,16 @@ import dev.nanonative.railix.core.project.Diagnostic;
 import dev.nanonative.railix.core.project.ProjectCompiler;
 import dev.nanonative.railix.core.project.RuntimeApplication;
 import dev.nanonative.railix.core.step.StepCatalog;
+import dev.nanonative.railix.core.util.Sha256;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiConsumer;
 
 /**
  * Builds and runs standalone Railix applications using the current user's {@code ~/.railix} Step store.
@@ -55,8 +58,8 @@ final class RailixApplications {
     static BuildResult build(final Path projectFile, final BuildOption... options) throws IOException {
         final Path project = projectFile.toAbsolutePath().normalize();
         if (!Files.isRegularFile(project)) return missing(project);
-        final var requested = List.of(options);
-        final var source = ProjectSources.compileSnapshot(project, home(), requested.contains(BuildOption.INCLUDE_PROJECT));
+        final List<BuildOption> requested = List.of(options);
+        final ProjectSources.Build source = ProjectSources.compileSnapshot(project, home(), requested.contains(BuildOption.INCLUDE_PROJECT));
         if (source.result() instanceof CompileResult.Rejected rejected)
             return new Rejected(rejected.diagnostics().getFirst());
         final boolean observation = !requested.contains(BuildOption.DISABLE_OBSERVATION);
@@ -65,6 +68,7 @@ final class RailixApplications {
 
     /**
      * Builds and runs the supplied project in its own directory with the arguments in order.
+     * Rejects edits detected during project compilation or JAR generation before launching the child.
      * The child inherits standard streams and runs with observation enabled and no embedded documents.
      * Waits for completion and returns {@link Finished}, or {@link Rejected} if preparation was rejected.
      * Interrupting the wait stops the child and restores the thread's interrupt flag.
@@ -74,20 +78,84 @@ final class RailixApplications {
     static RunResult run(final Path projectFile, final List<String> arguments) throws IOException {
         final Path project = projectFile.toAbsolutePath().normalize();
         if (!Files.isRegularFile(project)) return missing(project);
-        if (Files.exists(ProjectSources.journal(project)))
+        final Path journal = ProjectSources.journal(project);
+        if (Files.exists(journal))
             return new Rejected(Diagnostic.atPath("PROJECT_EDIT_PENDING",
                     "Reopen Creator to recover the interrupted edit before running.", ""));
-        final var documents = ProjectSources.read(project);
-        if (Files.exists(ProjectSources.journal(project)))
-            return new Rejected(Diagnostic.atPath("PROJECT_EDIT_PENDING",
-                    "Project files are being edited. Retry after the edit completes.", ""));
-        if (!documents.diagnostics().isEmpty()) return new Rejected(documents.diagnostics().getFirst());
-        final StepCatalog catalog = ProjectSources.catalog(project, home());
+
+        final List<CapturedFile> inputs = new ArrayList<>();
+        final BiConsumer<Path, byte[]> capture = (path, bytes) -> inputs.add(CapturedFile.of(path, bytes));
+        final ProjectSources.Read documents = ProjectSources.read(project, capture);
+        if (Files.exists(journal))
+            return editPending();
+        if (!documents.diagnostics().isEmpty())
+            return new Rejected(documents.diagnostics().getFirst());
+
+        final StepCatalog catalog = ProjectSources.catalog(project, home(), capture);
+        final RunSnapshot snapshot = new RunSnapshot(inputs);
         final CompileResult result = ProjectCompiler.compileApplication(documents.source(), catalog);
+        if (Files.exists(journal))
+            return editPending();
         if (result instanceof CompileResult.Rejected rejected)
             return new Rejected(documents.locations(rejected.diagnostics()).getFirst());
+        if (snapshot.changed())
+            return sourceChanged();
+
         final Path jar = ApplicationBuilder.buildProduction(project, (CompileResult.Compiled) result).jar();
+        final boolean changed = snapshot.changed();
+        if (Files.exists(journal))
+            return editPending();
+        if (changed)
+            return sourceChanged();
         return new Finished(launch(project.getParent(), jar, arguments));
+    }
+
+    private record RunSnapshot(List<CapturedFile> files) {
+        RunSnapshot {
+            files = List.copyOf(files);
+        }
+
+        boolean changed() throws IOException {
+            for (final CapturedFile file : files) {
+                if (file.changed())
+                    return true;
+            }
+            return false;
+        }
+    }
+
+    private record CapturedFile(Path path, long size, String fingerprint) {
+        private static final long ABSENT = -1;
+
+        static CapturedFile of(final Path path, final byte[] bytes) {
+            if (bytes == null)
+                return new CapturedFile(path, ABSENT, "");
+            return new CapturedFile(path, bytes.length, Sha256.hexDigest(bytes));
+        }
+
+        boolean changed() throws IOException {
+            if (path.getFileName().toString().equals(CustomSteps.FILE) && Files.isSymbolicLink(path))
+                return true;
+            if (size == ABSENT)
+                return Files.exists(path);
+
+            try {
+                return !Files.isRegularFile(path) || Files.size(path) != size
+                        || !fingerprint.equals(Sha256.hexDigest(path));
+            } catch (final NoSuchFileException removed) {
+                return true;
+            }
+        }
+    }
+
+    private static Rejected editPending() {
+        return new Rejected(Diagnostic.atPath("PROJECT_EDIT_PENDING",
+                "Project files are being edited. Retry after the edit completes.", ""));
+    }
+
+    private static Rejected sourceChanged() {
+        return new Rejected(Diagnostic.atPath("PROJECT_SOURCE_CHANGED",
+                "Project files changed during compilation. Run again.", ""));
     }
 
     private static Path home() {
@@ -104,7 +172,7 @@ final class RailixApplications {
         command.add("-jar");
         command.add(jar.toString());
         command.addAll(arguments);
-        final var builder = new ProcessBuilder(command).directory(directory.toFile()).inheritIO();
+        final ProcessBuilder builder = new ProcessBuilder(command).directory(directory.toFile()).inheritIO();
         return new ChildProcess().run(builder);
     }
 

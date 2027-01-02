@@ -9,10 +9,12 @@ import dev.nanonative.railix.core.value.RailixJson;
 import dev.nanonative.railix.core.value.RailixValue;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -21,6 +23,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.function.BiConsumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static dev.nanonative.railix.creator.CreatorChanges.with;
 
@@ -32,20 +37,40 @@ final class ProjectSources {
     static final List<String> PROJECT_DOCUMENTS = List.of("railix.project.json", "railix.examples.json",
             "railix.creator.json", "railix.dependencies.lock.json", CustomSteps.FILE);
 
+    // Readers report the original bytes or null for an absent optional file.
+    static final BiConsumer<Path, byte[]> NO_CAPTURE = (file, bytes) -> { };
+
     private ProjectSources() { }
 
     /** Loads installed and project-owned Steps. Reports an I/O failure for unreadable or invalid dependencies. */
     static StepCatalog catalog(final Path project, final Path home) throws IOException {
+        return catalog(project, home, NO_CAPTURE);
+    }
+
+    static StepCatalog catalog(
+            final Path project, final Path home, final BiConsumer<Path, byte[]> capture
+    ) throws IOException {
+        final Path store = home.resolve("artifacts");
+        final StepCatalog defaults = StepCatalog.embedded(ProjectSources.class.getClassLoader(), store);
         final Path lock = project.resolveSibling("railix.dependencies.lock.json");
-        final StepCatalog defaults = StepCatalog.embedded(ProjectSources.class.getClassLoader(), home.resolve("artifacts"));
-        final StepCatalog base = Files.exists(lock) ? defaults.install(lock, home.resolve("artifacts")) : defaults;
-        return CustomSteps.compileAndInstall(base, project, CustomSteps.read(project));
+        final StepCatalog base;
+        if (!Files.exists(lock)) {
+            capture.accept(lock, null);
+            base = defaults;
+        } else if (capture == NO_CAPTURE) {
+            base = defaults.install(lock, store);
+        } else {
+            final byte[] bytes = StepCatalog.readLock(lock);
+            capture.accept(lock, bytes);
+            base = defaults.installSource(new String(bytes, StandardCharsets.UTF_8), store);
+        }
+        return CustomSteps.compileAndInstall(base, project, CustomSteps.read(project, capture));
     }
 
     /** Identifies compiled source and locked implementations independently of Examples and presentation. */
     static String identity(final CompileResult.Compiled compiled) {
         try {
-            final var hash = Sha256.newDigest();
+            final MessageDigest hash = Sha256.newDigest();
             hash.update(split(compiled.source(), EMPTY_EXAMPLES).project().getBytes(StandardCharsets.UTF_8));
             hash.update((byte) 0);
             compiled.applicationDependencies().stream().sorted(java.util.Comparator.comparing(StepCatalog.Implementation::className))
@@ -91,13 +116,13 @@ final class ProjectSources {
         final StepCatalog base = lock == null ? defaults : defaults.installSource(lock, home.resolve("artifacts"));
         final String custom = documents.get(ARCHIVE_ROOT + CustomSteps.FILE);
         final StepCatalog catalog = custom == null ? base : CustomSteps.compileAndInstall(base, project, custom);
-        final var result = ProjectCompiler.compileApplication(snapshot.source(), catalog);
+        final CompileResult result = ProjectCompiler.compileApplication(snapshot.source(), catalog);
         if (result instanceof CompileResult.Rejected rejected)
             return Build.rejected(snapshot.locations(rejected.diagnostics()));
 
         if (Files.exists(journal))
             return Build.rejected("PROJECT_EDIT_PENDING", "Project files are being edited. Retry after the action completes.");
-        for (final var entry : files.entrySet()) {
+        for (final Map.Entry<String, Path> entry : files.entrySet()) {
             if (changed(entry.getValue(), documents.get(entry.getKey())))
                 return Build.rejected("PROJECT_SOURCE_CHANGED", "Project files changed during compilation. Build again.");
         }
@@ -137,18 +162,26 @@ final class ProjectSources {
 
     /** Reads the project and any separate Examples, returning validation diagnostics or propagating I/O errors. */
     static Read read(final Path project) throws IOException {
-        final String source = readText(project);
-        final Path file = project.resolveSibling("railix.examples.json");
-        return Files.exists(file) ? combine(source, readText(file)) : new Read(identify(source, true), List.of());
+        return read(project, NO_CAPTURE);
+    }
+
+    static Read read(final Path project, final BiConsumer<Path, byte[]> capture) throws IOException {
+        final String graph = readText(project, capture);
+        final Path examples = project.resolveSibling("railix.examples.json");
+        if (Files.exists(examples))
+            return combine(graph, readText(examples, capture));
+
+        capture.accept(examples, null);
+        return new Read(identify(graph, true), List.of());
     }
 
     /** Combines a graph and Example document, returning diagnostics for conflicts or invalid Examples. */
     static Read combine(final String source, final String exampleSource) {
-        final var parsed = RailixJson.parse(source);
+        final RailixJson.Result parsed = RailixJson.parse(source);
         if (!(parsed instanceof RailixJson.Parsed valid) || !(valid.value() instanceof RailixValue.ObjectValue graph)
                 || !(graph.values().get("nodes") instanceof RailixValue.ArrayValue nodes))
             return new Read(source, List.of());
-        final var data = RailixJson.parse(exampleSource);
+        final RailixJson.Result data = RailixJson.parse(exampleSource);
         if (!(data instanceof RailixJson.Parsed document) || !(document.value() instanceof RailixValue.ObjectValue root)
                 || !root.values().keySet().equals(Set.of("format", "examples"))
                 || !RailixValue.number(1).equals(root.values().get("format"))
@@ -192,18 +225,18 @@ final class ProjectSources {
         }
         final List<RailixValue> merged = new ArrayList<>();
         for (final RailixValue item : nodes.values()) {
-            final var node = (RailixValue.ObjectValue) item;
-            final var id = (RailixValue.StringValue) node.values().get("id");
-            final var examples = byTrigger.get(id.value());
+            final RailixValue.ObjectValue node = (RailixValue.ObjectValue) item;
+            final RailixValue.StringValue id = (RailixValue.StringValue) node.values().get("id");
+            final List<RailixValue> examples = byTrigger.get(id.value());
             merged.add(examples == null ? node : with(node, "examples", RailixValue.array(examples)));
         }
-        final var combined = with(graph, "nodes", RailixValue.array(merged));
+        final RailixValue.ObjectValue combined = with(graph, "nodes", RailixValue.array(merged));
         return new Read(RailixJson.write(combined), List.of(), exampleSource);
     }
 
     /** Assigns identity once. Position is used only while importing an old embedded document. */
     static String identify(final String source, final boolean importing) {
-        final var parsed = RailixJson.parse(source);
+        final RailixJson.Result parsed = RailixJson.parse(source);
         if (!(parsed instanceof RailixJson.Parsed valid) || !(valid.value() instanceof RailixValue.ObjectValue graph)
                 || !(graph.values().get("nodes") instanceof RailixValue.ArrayValue nodes)) return source;
         final List<RailixValue> identified = new ArrayList<>();
@@ -215,7 +248,7 @@ final class ProjectSources {
             }
             final List<RailixValue> cases = new ArrayList<>();
             for (int index = 0; index < examples.values().size(); index++) {
-                final var example = examples.values().get(index);
+                final RailixValue example = examples.values().get(index);
                 cases.add(example instanceof RailixValue.ObjectValue object && !object.values().containsKey("id")
                         ? with(object, "id", RailixValue.string(importing ? trigger.value() + ":" + index
                         : "example-" + UUID.randomUUID())) : example);
@@ -230,8 +263,8 @@ final class ProjectSources {
 
     /** Splits a graph while retaining existing expectations. Rejects invalid documents with an I/O error. */
     static Documents split(final String source, final String retained) throws IOException {
-        final var parsed = RailixJson.parse(source);
-        final var previous = RailixJson.parse(retained);
+        final RailixJson.Result parsed = RailixJson.parse(source);
+        final RailixJson.Result previous = RailixJson.parse(retained);
         if (!(parsed instanceof RailixJson.Parsed valid) || !(valid.value() instanceof RailixValue.ObjectValue graph)
                 || !(graph.values().get("nodes") instanceof RailixValue.ArrayValue nodes)
                 || !(previous instanceof RailixJson.Parsed stored) || !(stored.value() instanceof RailixValue.ObjectValue root)
@@ -246,13 +279,13 @@ final class ProjectSources {
             if (!(item instanceof RailixValue.ObjectValue node))
                 throw new IOException("Cannot save invalid project or Example documents.");
             final Map<String, RailixValue> fields = new LinkedHashMap<>(node.values());
-            final var embedded = fields.remove("examples");
+            final RailixValue embedded = fields.remove("examples");
             if (embedded instanceof RailixValue.ArrayValue examples) for (final RailixValue entry : examples.values()) {
                 if (!(entry instanceof RailixValue.ObjectValue object))
                     throw new IOException("Cannot save invalid project or Example documents.");
                 final Map<String, RailixValue> example = new LinkedHashMap<>(object.values());
                 example.put("trigger", node.values().get("id"));
-                final var checks = expectations.get(example.get("id"));
+                final RailixValue checks = expectations.get(example.get("id"));
                 if (checks instanceof RailixValue.ArrayValue values && !values.values().isEmpty()) example.put("expectations", checks);
                 cases.add(RailixValue.object(example));
             }
@@ -267,12 +300,17 @@ final class ProjectSources {
 
     /** Reads a bounded UTF-8 document or reports an I/O failure for unreadable, invalid or oversized input. */
     static String readText(final Path file) throws IOException {
+        return readText(file, NO_CAPTURE);
+    }
+
+    static String readText(final Path file, final BiConsumer<Path, byte[]> capture) throws IOException {
         if (Files.size(file) > MAX_DOCUMENT_BYTES)
             throw new IOException("PROJECT_DOCUMENT_TOO_LARGE: " + file.getFileName() + " exceeds 64 MiB.");
-        try (var input = Files.newInputStream(file)) {
+        try (InputStream input = Files.newInputStream(file)) {
             final byte[] bytes = input.readNBytes(MAX_DOCUMENT_BYTES + 1);
             if (bytes.length > MAX_DOCUMENT_BYTES)
                 throw new IOException("PROJECT_DOCUMENT_TOO_LARGE: " + file.getFileName() + " exceeds 64 MiB.");
+            capture.accept(file, bytes);
             return StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString();
         } catch (final CharacterCodingException invalid) {
             throw new IOException("Creator project is not valid UTF-8.", invalid);
@@ -291,22 +329,22 @@ final class ProjectSources {
         /** Maps diagnostics from the combined graph back to the original Example positions. */
         List<Diagnostic> locations(final List<Diagnostic> problems) {
             if (examples.isEmpty()) return problems;
-            final var graph = (RailixValue.ObjectValue) ((RailixJson.Parsed) RailixJson.parse(source)).value();
-            final var nodes = (RailixValue.ArrayValue) graph.values().get("nodes");
-            final var document = (RailixValue.ObjectValue) ((RailixJson.Parsed) RailixJson.parse(examples)).value();
-            final var cases = (RailixValue.ArrayValue) document.values().get("examples");
+            final RailixValue.ObjectValue graph = (RailixValue.ObjectValue) ((RailixJson.Parsed) RailixJson.parse(source)).value();
+            final RailixValue.ArrayValue nodes = (RailixValue.ArrayValue) graph.values().get("nodes");
+            final RailixValue.ObjectValue document = (RailixValue.ObjectValue) ((RailixJson.Parsed) RailixJson.parse(examples)).value();
+            final RailixValue.ArrayValue cases = (RailixValue.ArrayValue) document.values().get("examples");
             final Map<RailixValue, List<Integer>> byTrigger = new LinkedHashMap<>();
             for (int index = 0; index < cases.values().size(); index++) {
-                final var example = (RailixValue.ObjectValue) cases.values().get(index);
+                final RailixValue.ObjectValue example = (RailixValue.ObjectValue) cases.values().get(index);
                 byTrigger.computeIfAbsent(example.values().get("trigger"), ignored -> new ArrayList<>()).add(index);
             }
-            final var pattern = java.util.regex.Pattern.compile("^nodes\\[(\\d+)]\\.examples(?:\\[(\\d+)])?(.*)$");
+            final Pattern pattern = Pattern.compile("^nodes\\[(\\d+)]\\.examples(?:\\[(\\d+)])?(.*)$");
             return problems.stream().map(problem -> {
-                final var match = pattern.matcher(problem.path());
+                final Matcher match = pattern.matcher(problem.path());
                 if (!match.matches()) return problem;
                 final int node = Integer.parseInt(match.group(1));
                 if (node >= nodes.values().size() || !(nodes.values().get(node) instanceof RailixValue.ObjectValue owner)) return problem;
-                final var positions = byTrigger.getOrDefault(owner.values().get("id"), List.of());
+                final List<Integer> positions = byTrigger.getOrDefault(owner.values().get("id"), List.of());
                 final int position = match.group(2) == null ? -1 : Integer.parseInt(match.group(2));
                 final String path = "railix.examples.json.examples" + (position >= 0 && position < positions.size()
                         ? "[" + positions.get(position) + "]" : "") + match.group(3);
